@@ -24,6 +24,8 @@ Small Windows background app that makes a Windows laptop behave more like a Mac:
 - **Title bar colors** for apps that don't follow Windows' dark mode (see
   [Title bar colors](#title-bar-colors)).
 - **App icons**: replace any app's icon with your own (see [App icons](#app-icons)).
+- **Steam and G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on and
+  games run in turbo (see [Steam and G-Helper](#steam-and-g-helper)).
 
 ## Three-finger drag
 
@@ -145,6 +147,38 @@ app's icon: `Plex.ico` or `Plex.png` replaces the icon of `Plex.exe`. The folder
   Explorer) to show its new icon.
 - Microsoft Store apps can't be changed this way.
 
+## Steam and G-Helper
+
+On ASUS laptops with [G-Helper](https://github.com/seerge/g-helper) running, Steam changes
+G-Helper's modes:
+
+- **GPU:** opening a Steam window (library, store, Big Picture) turns the GPU on
+  (G-Helper's Standard mode) if it's in Eco, so it's ready before you start a game. When
+  Steam's windows are closed (or closed to the tray) and no game is running, it goes back
+  to Eco after 10 seconds. A GPU in Optimized or Ultimate mode is left alone.
+- **Performance mode:** a running Steam game gets **turbo**, or **balanced** if it's listed
+  in `balancedModeGames`. When it ends, the mode you had before comes back.
+- **Your own changes win:** if you change the GPU or performance mode in G-Helper
+  meanwhile, Win-Helper leaves it as you set it.
+
+```yaml
+steamChangesGHelperModes: true
+balancedModeGames:
+  - "Total War: SHOGUN 2"
+```
+
+- Games are listed by their name in Steam (in quotes if it contains a `:`) or their Steam
+  app ID. [Debug mode](#debug-mode) logs both when a game starts.
+- `steamChangesGHelperModes: false` turns all of this off. Without G-Helper running, it
+  does nothing.
+- How it works: Win-Helper presses G-Helper's own hotkeys (Ctrl+Shift+Alt+F14…F20, or
+  whatever you've set in G-Helper) and reads the current modes from G-Helper's settings
+  file. It sees Steam's windows and the running game (which Steam records in the
+  registry) as they change, without polling. It doesn't change anything in Steam.
+- If G-Helper's hotkeys are turned off in G-Helper, a notification says so.
+- Starting a game without opening Steam's window (from a desktop shortcut, say) still
+  switches the performance mode, but can't turn the GPU on in time for that launch.
+
 ## Setup
 
 1. In **Settings → Bluetooth & devices → Touchpad**, set three-finger swipes and taps to
@@ -175,6 +209,8 @@ checkForUpdatesOnStart: true
 threeFingerDragJumpThreshold: 0
 titleBarColors: {}
 appIconsFolder: ""
+steamChangesGHelperModes: true
+balancedModeGames: []
 keyRemaps:
   Ctrl+D: Delete
   # ... the other key remaps
@@ -190,6 +226,8 @@ The file starts with a comment explaining every setting. (Versions up to 1.8 use
 | `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
 | `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
 | `titleBarColors` | Apps whose title bar gets a color, see [Title bar colors](#title-bar-colors). `{}` (the default) means none |
+| `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
+| `balancedModeGames` | Steam games that get balanced instead of turbo. `[]` (the default) means none |
 | `appIconsFolder` | Folder with replacement app icons, see [App icons](#app-icons). `""` (the default) means `%APPDATA%\Win-Helper\icons`. Environment variables like `%USERPROFILE%` work |
 | `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
 
@@ -199,7 +237,8 @@ Tray icon → **Start debug mode**, reproduce the problem, then press **Esc** (o
 **Finish debug mode**): a `Win-Helper debug log <date>.txt` appears on the desktop. While debug
 mode is on, Esc only finishes it and isn't passed on to apps. It starts with the app's state
 (Windows version, touchpad details, learned speed curve) followed by events: drags,
-filtered touchpad artefacts, cursor lag, learning, and remapped shortcuts and clicks.
+filtered touchpad artefacts, cursor lag, learning, remapped shortcuts and clicks, and
+Steam windows, games and G-Helper mode switches.
 It never records what you type. Logging costs nothing while off.
 
 ## Updating

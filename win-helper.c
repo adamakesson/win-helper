@@ -78,6 +78,8 @@
 #include <hidusage.h>
 #include <hidpi.h>
 #include <dwmapi.h>
+#include <tlhelp32.h>
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -125,6 +127,8 @@
 #define TIMER_SAVE 3
 #define TIMER_SETTINGS 4
 #define TIMER_ICONS 6
+#define TIMER_STEAM_ECO 7
+#define TIMER_STEAM_WINDOWS 8
 #define TIMER_UPDATE_CHECK 5
 #define UPDATE_CHECK_DELAY_MS 30000  // after starting: give the network time to come up after login
 #define TASK_NAME L"Win-Helper"
@@ -146,6 +150,7 @@
 #define OLD_UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Macify"
 #define WM_UPDATE_RESULT (WM_APP + 5)
 #define WM_DEBUG_ESCAPE (WM_APP + 6)
+#define WM_SEND_COMBO (WM_APP + 7)  // to the remap thread: wParam key, lParam KM_* modifiers
 #define UPDATE_API L"https://api.github.com/repos/adamakesson/win-helper/releases/latest"
 
 // speed-curve learning
@@ -1269,6 +1274,10 @@ static LRESULT CALLBACK remapMouseHook(int code, WPARAM wp, LPARAM lp) {
 
 static LRESULT CALLBACK hookWndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_HOOK_LIFT) { liftForRightClick(); return 0; }
+  if (msg == WM_SEND_COMBO) {
+    sendCombo(lp & KM_CTRL, lp & KM_ALT, lp & KM_SHIFT, lp & KM_WIN, (UINT)wp);
+    return 0;
+  }
   return DefWindowProcW(w, msg, wp, lp);
 }
 
@@ -2321,6 +2330,331 @@ static void iconsUpdate(void) {
   }
 }
 
+// ---------------------------------------------------------------- Steam and G-Helper
+//
+// "steamChangesGHelperModes": while G-Helper (the ASUS laptop app) is running, Steam
+// changes its modes, by sending G-Helper's own hotkeys (see its InputDispatcher.cs):
+// - a Steam window opening turns the GPU on (Standard) if it was in Eco, so it's ready
+//   before a game starts; with Steam's windows closed and no game running it goes back to
+//   Eco after 10 seconds, if it's still on;
+// - a running Steam game gets turbo (balanced for "balancedModeGames"), and the mode
+//   from before comes back when it ends, if it's still the one set here.
+// The current modes come from G-Helper's config.json, which it writes about 2 seconds
+// after a change. Steam's windows come from the window notifications (title bar colors),
+// the running game from Steam's RunningAppID registry value. Nothing is polled.
+
+#define MAX_BALANCED 32
+static bool gSteamModes = true;                 // settings.yaml: steamChangesGHelperModes
+static char gBalanced[MAX_BALANCED][128];       // settings.yaml: balancedModeGames
+static int gBalancedCount;
+static bool gSteamOpen;                         // a Steam window is open
+static DWORD gSteamGame;                        // the running game's app ID, 0 for none
+static bool gGpuOnByUs;                         // the GPU was turned on here (from Eco)
+static int gPerfSaved = -1, gPerfSet = -1;      // the mode from before a game, and the one set for it
+static HKEY gSteamKey;
+static HANDLE gSteamKeyEvent;
+static bool gSteamRecheckPending, gHotkeysOffNoted;
+
+#define GH_BALANCED 0  // G-Helper's performance modes
+#define GH_TURBO 1
+#define GH_GPU_ECO 0   // and GPU modes
+#define GH_GPU_STANDARD 1
+
+typedef struct {
+  char text[32768];
+} GHelperConfig;
+
+static bool gHelperRunning(void) {
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) return false;
+  PROCESSENTRY32W pe = { .dwSize = sizeof pe };
+  bool found = false;
+  for (BOOL ok = Process32FirstW(snap, &pe); ok && !found; ok = Process32NextW(snap, &pe))
+    found = !_wcsicmp(pe.szExeFile, L"GHelper.exe");
+  CloseHandle(snap);
+  return found;
+}
+
+static bool gHelperConfigRead(GHelperConfig *c) {
+  wchar_t path[MAX_PATH];
+  const wchar_t *appData = _wgetenv(L"APPDATA");
+  if (!appData) return false;
+  _snwprintf(path, MAX_PATH, L"%ls\\GHelper\\config.json", appData);
+  FILE *f = _wfopen(path, L"rb");
+  if (!f) return false;
+  size_t n = fread(c->text, 1, sizeof c->text - 1, f);
+  fclose(f);
+  c->text[n] = 0;
+  return n > 0;
+}
+
+// A value in G-Helper's config: "name": 1 or "name": "text" (copied to str if given).
+static bool gHelperValue(const GHelperConfig *c, const char *name, int *num, char *str, size_t strLen) {
+  char key[64];
+  snprintf(key, sizeof key, "\"%s\"", name);
+  const char *p = strstr(c->text, key);
+  if (!p) return false;
+  p += strlen(key);
+  while (*p == ' ' || *p == '\t') p++;
+  if (*p++ != ':') return false;
+  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+  if (*p == '"') {
+    if (!str) return false;
+    const char *end = strchr(++p, '"');
+    if (!end) return false;
+    snprintf(str, strLen, "%.*s", (int)(end - p), p);
+    return true;
+  }
+  if (!num) return false;
+  char *end;
+  long v = strtol(p, &end, 10);
+  if (end == p) return false;
+  *num = (int)v;
+  return true;
+}
+
+static int gHelperInt(const GHelperConfig *c, const char *name, int fallback) {
+  int v;
+  char s[16];
+  if (gHelperValue(c, name, &v, NULL, 0)) return v;
+  if (gHelperValue(c, name, NULL, s, sizeof s)) return atoi(s);  // some values are saved as text
+  return fallback;
+}
+
+// Sends G-Helper's "modifier_keybind_alt" (Ctrl+Shift+Alt by default) with key. On the
+// remap thread, which keeps track of the modifiers being held.
+static void gHelperHotkey(const GHelperConfig *c, UINT vk) {
+  char mods[64] = "shift-control-alt";
+  gHelperValue(c, "modifier_keybind_alt", NULL, mods, sizeof mods);
+  if (!mods[0]) strcpy(mods, "shift-control-alt");
+  for (char *m = mods; *m; m++) *m = (char)tolower((unsigned char)*m);
+  BYTE km = (strstr(mods, "control") ? KM_CTRL : 0) | (strstr(mods, "alt") ? KM_ALT : 0) |
+            (strstr(mods, "shift") ? KM_SHIFT : 0) | (strstr(mods, "win") ? KM_WIN : 0);
+  if (gHookWnd) PostMessageW(gHookWnd, WM_SEND_COMBO, vk, km);
+}
+
+// The hotkey for performance mode 0-4: G-Helper's "keybind_profile_N", or its default.
+static void gHelperSetMode(const GHelperConfig *c, int mode) {
+  static const UINT defaults[5] = { VK_F17, VK_F18, VK_F16, VK_F19, VK_F20 };
+  char name[32];
+  snprintf(name, sizeof name, "keybind_profile_%d", mode);
+  gHelperHotkey(c, (UINT)gHelperInt(c, name, (int)defaults[mode]));
+  LOG("G-Helper: performance mode %d\n", mode);
+}
+
+static void gHelperSetGpu(const GHelperConfig *c, int gpu) {
+  gHelperHotkey(c, gpu == GH_GPU_ECO ? VK_F14 : VK_F15);
+  LOG("G-Helper: GPU %s\n", gpu == GH_GPU_ECO ? "Eco" : "Standard");
+}
+
+// G-Helper running, with its hotkeys on, and its config read: ready to switch.
+static bool gHelperReady(GHelperConfig *c) {
+  if (!gSteamModes || !gHelperRunning() || !gHelperConfigRead(c)) return false;
+  if (gHelperInt(c, "skip_hotkeys", 0) == 1) {
+    LOG("G-Helper: its hotkeys are turned off\n");
+    if (!gHotkeysOffNoted) {
+      gHotkeysOffNoted = true;
+      trayNotify(L"G-Helper hotkeys are off",
+                 L"Win-Helper switches G-Helper's modes for Steam with G-Helper's hotkeys, which are turned off in G-Helper.");
+    }
+    return false;
+  }
+  return true;
+}
+
+static bool steamWindow(HWND w) {
+  wchar_t exe[64];
+  if (!IsWindowVisible(w) || !appWindow(w) || !windowExe(w, exe)) return false;
+  if (_wcsicmp(exe, L"steam.exe") && _wcsicmp(exe, L"steamwebhelper.exe")) return false;
+  BOOL cloaked = FALSE;
+  DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+  RECT r;
+  return !cloaked && GetWindowRect(w, &r) && r.right - r.left > 100 && r.bottom - r.top > 100;
+}
+
+static BOOL CALLBACK steamEnum(HWND w, LPARAM lp) {
+  if (steamWindow(w)) { *(bool *)lp = true; return FALSE; }
+  return TRUE;
+}
+
+// Eco 10 seconds after Steam and its games are all closed, if the GPU was turned on here.
+static void steamEcoCheck(void) {
+  if (gGpuOnByUs && !gSteamOpen && !gSteamGame) SetTimer(gWnd, TIMER_STEAM_ECO, 10000, NULL);
+  else KillTimer(gWnd, TIMER_STEAM_ECO);
+}
+
+static void steamEcoTimer(void) {
+  KillTimer(gWnd, TIMER_STEAM_ECO);
+  if (!gGpuOnByUs || gSteamOpen || gSteamGame) return;
+  gGpuOnByUs = false;
+  GHelperConfig *c = malloc(sizeof *c);
+  if (c && gHelperReady(c) && gHelperInt(c, "gpu_mode", -1) == GH_GPU_STANDARD && gHelperInt(c, "gpu_auto", 0) != 1)
+    gHelperSetGpu(c, GH_GPU_ECO);
+  else LOG("G-Helper: GPU changed meanwhile, left as it is\n");
+  free(c);
+}
+
+static void steamOpenChanged(bool open) {
+  if (open == gSteamOpen) return;
+  gSteamOpen = open;
+  LOG("Steam window %s\n", open ? "open" : "closed");
+  if (open && !gGpuOnByUs) {
+    GHelperConfig *c = malloc(sizeof *c);
+    if (c && gHelperReady(c) && gHelperInt(c, "gpu_mode", -1) == GH_GPU_ECO && gHelperInt(c, "gpu_auto", 0) != 1) {
+      gHelperSetGpu(c, GH_GPU_STANDARD);
+      gGpuOnByUs = true;
+    }
+    free(c);
+  }
+  steamEcoCheck();
+}
+
+// Steam's windows, again: after windows were hidden or closed.
+static void steamRecheck(void) {
+  gSteamRecheckPending = false;
+  bool open = false;
+  EnumWindows(steamEnum, (LPARAM)&open);
+  steamOpenChanged(open);
+}
+
+// From the window notifications.
+static void steamWindowEvent(DWORD ev, HWND w) {
+  if (!gSteamModes) return;
+  if (ev == EVENT_OBJECT_SHOW) { if (!gSteamOpen && steamWindow(w)) steamOpenChanged(true); return; }
+  if (gSteamOpen && !gSteamRecheckPending) {  // hidden or closed: is a Steam window still open?
+    gSteamRecheckPending = true;
+    SetTimer(gWnd, TIMER_STEAM_WINDOWS, 500, NULL);
+  }
+}
+
+// A game's name in Steam, from the appmanifest file in one of its library folders.
+static bool steamGameName(DWORD id, char *name, size_t len) {
+  wchar_t steam[MAX_PATH], path[MAX_PATH];
+  DWORD size = sizeof steam;
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, NULL, steam, &size) != ERROR_SUCCESS)
+    return false;
+  static char text[65536];
+  _snwprintf(path, MAX_PATH, L"%ls\\steamapps\\libraryfolders.vdf", steam);
+  FILE *f = _wfopen(path, L"rb");
+  size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
+  if (f) fclose(f);
+  text[n] = 0;
+  // Libraries: Steam's own folder, then every "path" in libraryfolders.vdf.
+  char libs[16][MAX_PATH];
+  int count = 0;
+  snprintf(libs[count++], MAX_PATH, "%ls", steam);
+  for (const char *p = text; count < 16 && (p = strstr(p, "\"path\"")); ) {
+    p += 6;
+    const char *q = strchr(p, '"');
+    const char *e = q ? strchr(q + 1, '"') : NULL;
+    if (!e) break;
+    char *out = libs[count++];
+    size_t o = 0;
+    for (const char *s = q + 1; s < e && o < MAX_PATH - 1; s++) {
+      if (s[0] == '\\' && s[1] == '\\') s++;  // VDF escapes backslashes
+      out[o++] = *s;
+    }
+    out[o] = 0;
+    p = e + 1;
+  }
+  for (int i = 0; i < count; i++) {
+    wchar_t lib[MAX_PATH];
+    if (!MultiByteToWideChar(CP_UTF8, 0, libs[i], -1, lib, MAX_PATH)) continue;
+    _snwprintf(path, MAX_PATH, L"%ls\\steamapps\\appmanifest_%lu.acf", lib, id);
+    f = _wfopen(path, L"rb");
+    if (!f) continue;
+    n = fread(text, 1, sizeof text - 1, f);
+    fclose(f);
+    text[n] = 0;
+    const char *p = strstr(text, "\"name\"");
+    const char *q = p ? strchr(p + 6, '"') : NULL;
+    const char *e = q ? strchr(q + 1, '"') : NULL;
+    if (!e) continue;
+    snprintf(name, len, "%.*s", (int)(e - q - 1), q + 1);
+    return true;
+  }
+  return false;
+}
+
+static bool steamGameBalanced(DWORD id, const char *name) {
+  char idText[16];
+  snprintf(idText, sizeof idText, "%lu", id);
+  for (int i = 0; i < gBalancedCount; i++)
+    if (!strcmp(gBalanced[i], idText) || (name[0] && !_stricmp(gBalanced[i], name))) return true;
+  return false;
+}
+
+static void steamGameChanged(DWORD id) {
+  if (id == gSteamGame) return;
+  DWORD before = gSteamGame;
+  gSteamGame = id;
+  if (id) {
+    char name[128] = "";
+    steamGameName(id, name, sizeof name);
+    LOG("Steam game started: \"%s\" (app ID %lu)\n", name, id);
+    GHelperConfig *c = malloc(sizeof *c);
+    if (c && gHelperReady(c)) {
+      int target = steamGameBalanced(id, name) ? GH_BALANCED : GH_TURBO;
+      if (gPerfSaved < 0) gPerfSaved = gHelperInt(c, "performance_mode", -1);  // not again for a next game
+      if (gPerfSaved >= 0 && gHelperInt(c, "performance_mode", -1) != target) gHelperSetMode(c, target);
+      gPerfSet = target;
+    }
+    free(c);
+  } else {
+    LOG("Steam game ended (app ID %lu)\n", before);
+    GHelperConfig *c = malloc(sizeof *c);
+    if (gPerfSaved >= 0 && c && gHelperReady(c)) {
+      int now = gHelperInt(c, "performance_mode", -1);
+      if (now == gPerfSet && gPerfSaved != gPerfSet && gPerfSaved <= 4) gHelperSetMode(c, gPerfSaved);
+      else if (now != gPerfSet) LOG("G-Helper: performance mode changed meanwhile, left as it is\n");
+    }
+    free(c);
+    gPerfSaved = gPerfSet = -1;
+  }
+  steamEcoCheck();
+}
+
+static DWORD steamRunningGame(void) {
+  DWORD id = 0, size = sizeof id;
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"RunningAppID", RRF_RT_REG_DWORD, NULL, &id, &size) != ERROR_SUCCESS)
+    return 0;
+  return id;
+}
+
+static void steamKeyWatch(void) {  // (again) after each change
+  if (gSteamKey && gSteamKeyEvent)
+    RegNotifyChangeKeyValue(gSteamKey, FALSE, REG_NOTIFY_CHANGE_LAST_SET, gSteamKeyEvent, TRUE);
+}
+
+// The registry said something changed in Steam's key.
+static void steamKeyChanged(void) {
+  steamKeyWatch();
+  if (gSteamModes) steamGameChanged(steamRunningGame());
+}
+
+// After loading settings, and at startup. Main thread of the running copy only.
+static void steamUpdate(void) {
+  if (!gWnd) return;
+  if (!gSteamKeyEvent) {
+    gSteamKeyEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", 0, NULL, 0, KEY_NOTIFY | KEY_QUERY_VALUE, NULL,
+                        &gSteamKey, NULL) != ERROR_SUCCESS)
+      gSteamKey = NULL;
+    steamKeyWatch();
+  }
+  windowWatchUpdate();
+  if (!gSteamModes) {  // turned off: forget what was switched, so nothing is switched back
+    KillTimer(gWnd, TIMER_STEAM_ECO);
+    gGpuOnByUs = false;
+    gPerfSaved = gPerfSet = -1;
+    gSteamOpen = false;
+    gSteamGame = 0;
+    return;
+  }
+  steamRecheck();
+  steamGameChanged(steamRunningGame());
+}
+
 // ---------------------------------------------------------------- title bar colors
 //
 // Windows of the apps in "titleBarColors" get a title bar in that app's color, set from
@@ -2352,11 +2686,14 @@ static void tbApply(HWND w, COLORREF color) {
   DwmSetWindowAttribute(w, 36, &text, sizeof text);                // DWMWA_TEXT_COLOR (Windows 11)
 }
 
-// A window was shown: its title bar color and icon.
+// A window was shown: its title bar color and icon, and Steam. Or hidden or closed: Steam.
 static void CALLBACK tbEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG child, DWORD thread, DWORD time) {
-  (void)h; (void)ev; (void)thread; (void)time;
+  (void)h; (void)thread; (void)time;
+  if (!w || obj != OBJID_WINDOW || child != CHILDID_SELF) return;
+  if (ev != EVENT_OBJECT_SHOW) { steamWindowEvent(ev, w); return; }
+  steamWindowEvent(ev, w);
   wchar_t exe[64];
-  if (!w || obj != OBJID_WINDOW || child != CHILDID_SELF || !windowExe(w, exe)) return;
+  if (!windowExe(w, exe)) return;
   int app = tbAppFor(w, exe);
   if (app >= 0) {
     tbApply(w, gTbColors[app]);
@@ -2376,11 +2713,14 @@ static BOOL CALLBACK tbEnum(HWND w, LPARAM lp) {
 // Window notifications only while something needs them: shown windows for title bar
 // colors and icons, and the foreground window for icons an app has put back.
 static void windowWatchUpdate(void) {
-  bool show = gTbAppCount || gIconCount;
-  if (show && !gTbHook)
-    gTbHook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, tbEvent, 0, 0,
-                              WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-  if (!show && gTbHook) { UnhookWinEvent(gTbHook); gTbHook = NULL; }
+  // Shown windows; with Steam on, also hidden and closed ones (to notice Steam closing).
+  int want = gSteamModes ? 2 : gTbAppCount || gIconCount ? 1 : 0;
+  static int have;
+  if (want != have && gTbHook) { UnhookWinEvent(gTbHook); gTbHook = NULL; }
+  if (want && !gTbHook)
+    gTbHook = SetWinEventHook(want == 2 ? EVENT_OBJECT_DESTROY : EVENT_OBJECT_SHOW, want == 2 ? EVENT_OBJECT_HIDE : EVENT_OBJECT_SHOW,
+                              NULL, tbEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+  have = gTbHook ? want : 0;
   if (gIconCount && !gFgHook)
     gFgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, fgEvent, 0, 0,
                               WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
@@ -2639,7 +2979,9 @@ static void debugFinish(void) {
 #define FOUND_JUMP    32
 #define FOUND_TBCOLORS 64
 #define FOUND_ICONS   256
-#define FOUND_ALL     (511 & ~FOUND_FREE & ~128)  // 128: was keyRemapsForLayout (1.27-1.30)
+#define FOUND_STEAM   4096
+#define FOUND_BALANCED 8192
+#define FOUND_ALL     ((511 & ~FOUND_FREE & ~128) | FOUND_STEAM | FOUND_BALANCED)  // 128: was keyRemapsForLayout (1.27-1.30)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
@@ -2652,6 +2994,9 @@ typedef struct {
   int tbAppCount;
   COLORREF tbOldColor;  // darkTitleBarColor (1.20 only), for converting to titleBarColors
   char iconFolder[MAX_PATH];
+  bool steamModes;
+  char balanced[MAX_BALANCED][128];
+  int balancedCount;
   char skipped[400];  // key remaps that couldn't be used, and why
   int found;          // which settings the file had: FOUND_* bits
 } Settings;
@@ -2871,7 +3216,7 @@ static bool tbAddEntry(Settings *st, const char *app, const char *color, int lin
 static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t errLen) {
   static char buf[8192];
   snprintf(buf, sizeof buf, "%s", text);
-  bool inRemaps = false, inColors = false, inOldApps = false, inLayouts = false;
+  bool inRemaps = false, inColors = false, inOldApps = false, inLayouts = false, inBalanced = false;
   int lineNo = 0;
   for (char *line = buf, *next; line; line = next) {
     next = strchr(line, '\n');
@@ -2883,6 +3228,13 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     char *content = yamlTrim(line);
     if (!*content) continue;
     bool listEntry = content[0] == '-' && (content[1] == ' ' || content[1] == 0);
+    if (listEntry && inBalanced) {  // balancedModeGames:  - "Total War: SHOGUN 2"
+      char name[128];
+      if (!yamlScalar(yamlTrim(content + 1), name, sizeof name)) { snprintf(err, errLen, "a quote isn't closed on line %d", lineNo); return false; }
+      if (st->balancedCount >= MAX_BALANCED) { snprintf(err, errLen, "balancedModeGames can have at most %d games (line %d)", MAX_BALANCED, lineNo); return false; }
+      if (name[0]) snprintf(st->balanced[st->balancedCount++], 128, "%s", name);
+      continue;
+    }
     if (listEntry && inOldApps) {  // darkTitleBarApps (1.20):  - Plex.exe
       char name[64];
       if (!yamlScalar(yamlTrim(content + 1), name, sizeof name)) { snprintf(err, errLen, "a quote isn't closed on line %d", lineNo); return false; }
@@ -2921,8 +3273,19 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       continue;
     }
 
-    inRemaps = inColors = inOldApps = inLayouts = false;
-    if (!strcmp(key, "appIconsFolder")) {
+    inRemaps = inColors = inOldApps = inLayouts = inBalanced = false;
+    if (!strcmp(key, "steamChangesGHelperModes")) {
+      if (!yamlBool(value, &st->steamModes)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_STEAM;
+    } else if (!strcmp(key, "balancedModeGames")) {
+      st->found |= FOUND_BALANCED;
+      st->balancedCount = 0;
+      inBalanced = !*value;
+      if (*value && strcmp(rawValue, "[]") != 0) {
+        snprintf(err, errLen, "balancedModeGames (line %d) should be followed by indented lines like  - \"Total War: SHOGUN 2\", or be []", lineNo);
+        return false;
+      }
+    } else if (!strcmp(key, "appIconsFolder")) {
       snprintf(st->iconFolder, sizeof st->iconFolder, "%s", value);
       st->found |= FOUND_ICONS;
     } else if (!strcmp(key, "titleBarColors")) {
@@ -3006,6 +3369,21 @@ static const char kHelpJump[] =
   "# between two touchpad reports is held back until it's clear whether it was real. It never\n"
   "# limits how fast you can drag. 0 (the default) turns this off. If your cursor jumps when\n"
   "# you start a drag fast, try 2.\n";
+static const char kHelpSteam[] =
+  "# While G-Helper is running, Steam changes its modes:\n"
+  "# - the GPU is turned on (Standard mode) while a Steam window is open, so it's ready\n"
+  "#   before you start a game. When Steam's windows are closed and no game is running, it\n"
+  "#   goes back to Eco after 10 seconds, if it was in Eco before;\n"
+  "# - a running Steam game gets turbo (balanced for the games in balancedModeGames), and\n"
+  "#   the mode you had before comes back when it ends.\n"
+  "# Modes you change yourself in G-Helper meanwhile are kept. false turns this off.\n";
+static const char kHelpBalanced[] =
+  "# Steam games that get G-Helper's balanced mode instead of turbo, one indented line\n"
+  "# each, by their name in Steam or their Steam app ID (the debug log shows both when a\n"
+  "# game starts), like:\n"
+  "#   balancedModeGames:\n"
+  "#     - \"Total War: SHOGUN 2\"\n"
+  "# [] means none.\n";
 static const char kHelpIcons[] =
   "# Folder with replacement app icons, each named after the app's program file (see Task\n"
   "# Manager > Details): Plex.ico or Plex.png replaces the icon of Plex.exe, in its windows\n"
@@ -3081,7 +3459,14 @@ static void settingsWrite(void) {
   snprintf(folder, sizeof folder, "%ls", gIconSetting);
   fprintf(f, "\n%sappIconsFolder: ", kHelpIcons);
   yamlPut(f, folder);
-  fprintf(f, "\n\n%s", kHelpRemaps);
+  fprintf(f, "\n\n%ssteamChangesGHelperModes: %s\n\n%s", kHelpSteam, gSteamModes ? "true" : "false", kHelpBalanced);
+  fputs(gBalancedCount ? "balancedModeGames:\n" : "balancedModeGames: []\n", f);
+  for (int i = 0; i < gBalancedCount; i++) {
+    fputs("  - ", f);
+    yamlPut(f, gBalanced[i]);
+    fputc('\n', f);
+  }
+  fprintf(f, "\n%s", kHelpRemaps);
   AcquireSRWLockShared(&gRemapLock);
   fputs(gRemapCount ? "keyRemaps:\n" : "keyRemaps: {}\n", f);
   for (int i = 0; i < gRemapCount; i++) {
@@ -3209,6 +3594,14 @@ static void settingsApply(Settings *st, bool userEdit) {
   titleBarsUpdate();
   if (!MultiByteToWideChar(CP_UTF8, 0, st->iconFolder, -1, gIconSetting, MAX_PATH)) gIconSetting[0] = 0;
   iconsUpdate();
+  bool steamChanged = st->steamModes != gSteamModes || st->balancedCount != gBalancedCount;
+  for (int i = 0; i < st->balancedCount; i++) {
+    if (i >= gBalancedCount || strcmp(gBalanced[i], st->balanced[i])) steamChanged = true;
+    memcpy(gBalanced[i], st->balanced[i], 128);
+  }
+  gBalancedCount = st->balancedCount;
+  gSteamModes = st->steamModes;
+  if (steamChanged) steamUpdate();
   LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
       "threeFingerDragJumpThreshold %.1f, %d title bar colors, %d key remaps\n", gRunAtStartup, gRunAsAdmin, gCheckUpdates,
       gJumpMm, gTbAppCount, gRemapCount);
@@ -3217,7 +3610,7 @@ static void settingsApply(Settings *st, bool userEdit) {
   // Settings added since: insert just those, keeping the user's file (and comments) as is.
   if ((st->found & FOUND_SPEED) && !(st->found & FOUND_OBSOLETE)) settingsRemoveLine("threeFingerDragSpeed", kHelpSpeedOld);
   int missing = FOUND_ALL & ~st->found;
-  if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS))) {
+  if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | FOUND_STEAM | FOUND_BALANCED))) {
     if (missing & FOUND_UPDATES)
       settingsInsertLine(kHelpUpdates, "checkForUpdatesOnStart: true", "# Some touchpads briefly report");
     if (missing & FOUND_JUMP)
@@ -3226,6 +3619,10 @@ static void settingsApply(Settings *st, bool userEdit) {
       settingsInsertLine(kHelpTbColors, "titleBarColors: {}", "# Key remaps");
     if (missing & FOUND_ICONS)
       settingsInsertLine(kHelpIcons, "appIconsFolder: \"\"", "# Key remaps");
+    if (missing & FOUND_STEAM)
+      settingsInsertLine(kHelpSteam, "steamChangesGHelperModes: true", "# Key remaps");
+    if (missing & FOUND_BALANCED)
+      settingsInsertLine(kHelpBalanced, "balancedModeGames: []", "# Key remaps");
   } else if (missing || (st->found & FOUND_OBSOLETE)) {
     settingsWrite();
   }
@@ -3244,7 +3641,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = true;  // for anything the file leaves out
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = true;  // for anything the file leaves out
   st->jump = 0;  // off: only some touchpads need it
   st->tbOldColor = RGB(0x20, 0x20, 0x20);
 }
@@ -3626,6 +4023,8 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_RELEASE) { endDrag(); return 0; }
       if (wp == TIMER_SETTINGS) { KillTimer(w, TIMER_SETTINGS); settingsLoad(true); return 0; }
       if (wp == TIMER_ICONS) { KillTimer(w, TIMER_ICONS); iconsLoad(); return 0; }
+      if (wp == TIMER_STEAM_ECO) { steamEcoTimer(); return 0; }
+      if (wp == TIMER_STEAM_WINDOWS) { KillTimer(w, TIMER_STEAM_WINDOWS); steamRecheck(); return 0; }
       if (wp == TIMER_UPDATE_CHECK) { KillTimer(w, TIMER_UPDATE_CHECK); if (gCheckUpdates) updateCheck(true); return 0; }
       if (wp == TIMER_TRAY_RETRY) { trayAdd(); return 0; }
       if (wp == TIMER_SAVE) {
@@ -3791,6 +4190,7 @@ static int run(void) {
   curveLoad();
   settingsLoad(false);
   iconsUpdate();
+  steamUpdate();
   titleBarsUpdate();  // the first settingsLoad ran before there was a window, and this one
                       // skips the unchanged file: title bars wouldn't be colored until an edit
   settingsWatchStart();
@@ -3816,15 +4216,20 @@ static int run(void) {
 
   MSG m;
   for (bool running = true; running;) {
-    HANDLE watch[2];
+    HANDLE watch[3];
     DWORD handles = 0;
-    int settingsAt = -1, iconsAt = -1;
+    int settingsAt = -1, iconsAt = -1, steamAt = -1;
     if (gSettingsWatch != INVALID_HANDLE_VALUE) { settingsAt = handles; watch[handles++] = gSettingsWatch; }
     if (gIconWatch != INVALID_HANDLE_VALUE) { iconsAt = handles; watch[handles++] = gIconWatch; }
+    if (gSteamKeyEvent) { steamAt = handles; watch[handles++] = gSteamKeyEvent; }
     DWORD r = MsgWaitForMultipleObjects(handles, watch, FALSE, INFINITE, QS_ALLINPUT);
     if (settingsAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)settingsAt) {  // something in %APPDATA%\Win-Helper changed:
       SetTimer(gWnd, TIMER_SETTINGS, 150, NULL);  // look once the editor has finished writing
       FindNextChangeNotification(gSettingsWatch);
+      continue;
+    }
+    if (steamAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)steamAt) {  // Steam's registry key: a game started or ended?
+      steamKeyChanged();
       continue;
     }
     if (iconsAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)iconsAt) {  // an icon was added, changed or removed
