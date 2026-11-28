@@ -77,6 +77,10 @@
 #include <objbase.h>
 #include <hidusage.h>
 #include <hidpi.h>
+#include <hidsdi.h>
+#include <setupapi.h>
+#include <winstring.h>
+#include <propsys.h>
 #include <dwmapi.h>
 #include <tlhelp32.h>
 #include <ctype.h>
@@ -129,6 +133,7 @@
 #define TIMER_ICONS 6
 #define TIMER_STEAM_ECO 7
 #define TIMER_STEAM_WINDOWS 8
+#define TIMER_BACKLIGHT 9
 #define TIMER_UPDATE_CHECK 5
 #define UPDATE_CHECK_DELAY_MS 30000  // after starting: give the network time to come up after login
 #define TASK_NAME L"Win-Helper"
@@ -150,6 +155,8 @@
 #define OLD_UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Macify"
 #define WM_UPDATE_RESULT (WM_APP + 5)
 #define WM_DEBUG_ESCAPE (WM_APP + 6)
+#define WM_APPBAR_NOTIFY (WM_APP + 8)  // Explorer: a fullscreen app opened or closed
+#define WM_VIDEO_PLAYING (WM_APP + 9)  // from the media session thread: wParam playing, lParam the window
 #define WM_SEND_COMBO (WM_APP + 7)  // to the remap thread: wParam key, lParam KM_* modifiers
 #define UPDATE_API L"https://api.github.com/repos/adamakesson/win-helper/releases/latest"
 
@@ -176,6 +183,8 @@ static void settingsLoad(bool userEdit);
 static void settingsWrite(void);
 static void settingsSetBool(const char *name, bool value);
 static void quit(void);
+static void videoEvaluate(void);
+static void videoQuit(void);
 static void updateCheck(bool silent);
 static void updateInstallPending(void);
 static char gPendingTag[32];               // a newer version, found and downloaded by the automatic check
@@ -1360,6 +1369,7 @@ static void quit(void) {
   if (gDebugOn) debugFinish();  // don't lose a log in progress
   endDrag();
   if (gCurveDirty) curveSave();
+  videoQuit();
   Shell_NotifyIconW(NIM_DELETE, &gNid);
   DestroyWindow(gWnd);
 }
@@ -1976,6 +1986,7 @@ static void iconApply(HWND w, const wchar_t *exe, bool onlyIfChanged) {
 
 static void CALLBACK fgEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG child, DWORD thread, DWORD time) {
   (void)h; (void)ev; (void)obj; (void)child; (void)thread; (void)time;
+  videoEvaluate();
   wchar_t exe[64];
   if (w && gIconCount && windowExe(w, exe)) iconApply(w, exe, true);
 }
@@ -2701,6 +2712,309 @@ static void steamUpdate(void) {
   steamGameChanged(steamRunningGame());
 }
 
+// ---------------------------------------------------------------- keyboard backlight and fullscreen video
+//
+// "turnKeyboardBacklightOffOnFullscreenVideoPlayback": while the active window is
+// fullscreen and its app reports "playing" to the Windows media controls, the ASUS
+// keyboard backlight is off; afterwards it gets G-Helper's brightness back.
+// - Fullscreen: Explorer tells an app bar (ABN_FULLSCREENAPP), plus the foreground
+//   window notifications.
+// - Playing: the Windows media sessions (Windows.Media.Control, used from C through its
+//   vtables), checked once a second on a thread of its own, only while a window is
+//   fullscreen.
+// - Backlight: like G-Helper (AsusACPI.cs, Aura.cs): the ACPI call for TUF models and the
+//   Aura HID feature report for ROG models, both sent; each model ignores the other.
+
+static bool gVideoBacklight = true;      // settings.yaml: turnKeyboardBacklightOffOnFullscreenVideoPlayback
+static volatile HWND gVideoWindow;       // the fullscreen window being checked, or NULL
+static HANDLE gVideoWake;
+static bool gBacklightOff, gAppBar;
+
+static void backlightAcpi(int level) {
+  HANDLE h = CreateFileW(L"\\\\.\\ATKACPI", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                         OPEN_EXISTING, 0, NULL);
+  if (h == INVALID_HANDLE_VALUE) return;
+  DWORD in[4] = { 0x53564544 /* DEVS */, 8, 0x00050021 /* TUF keyboard brightness */, 0x80u | (DWORD)(level & 0x7F) };
+  BYTE out[16];
+  DWORD got;
+  DeviceIoControl(h, 0x0022240C, in, sizeof in, out, sizeof out, &got, NULL);
+  CloseHandle(h);
+}
+
+static void backlightHid(int level) {
+  static const USHORT pids[] = { 0x1a30, 0x1854, 0x1869, 0x1866, 0x19b6, 0x1822, 0x1837, 0x184a, 0x183d, 0x8502, 0x1807,
+                                 0x17e0, 0x1abe, 0x1b4c, 0x1b6e, 0x1b2c, 0x8854, 0x1ce7, 0x1ce6, 0x1bf2, 0x1bf3, 0x1cd7,
+                                 0x1cd8, 0x4b42, 0x18c6 };
+  GUID hidGuid;
+  HidD_GetHidGuid(&hidGuid);
+  HDEVINFO set = SetupDiGetClassDevsW(&hidGuid, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+  if (set == INVALID_HANDLE_VALUE) return;
+  SP_DEVICE_INTERFACE_DATA iface = { .cbSize = sizeof iface };
+  for (DWORD i = 0; SetupDiEnumDeviceInterfaces(set, NULL, &hidGuid, i, &iface); i++) {
+    static BYTE detailBuf[1024];
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)detailBuf;
+    detail->cbSize = sizeof *detail;
+    if (!SetupDiGetDeviceInterfaceDetailW(set, &iface, detail, sizeof detailBuf, NULL, NULL)) continue;
+    HANDLE h = CreateFileW(detail->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) continue;
+    HIDD_ATTRIBUTES attr = { .Size = sizeof attr };
+    bool asus = false;
+    if (HidD_GetAttributes(h, &attr) && attr.VendorID == 0x0B05)
+      for (size_t p = 0; p < sizeof pids / sizeof *pids; p++) asus |= attr.ProductID == pids[p];
+    PHIDP_PREPARSED_DATA pre;
+    if (asus && HidD_GetPreparsedData(h, &pre)) {
+      HIDP_CAPS caps;
+      if (HidP_GetCaps(pre, &caps) == HIDP_STATUS_SUCCESS && caps.FeatureReportByteLength >= 5) {
+        BYTE report[256] = { 0x5A, 0xBA, 0xC5, 0xC4, (BYTE)level };
+        if (caps.FeatureReportByteLength <= sizeof report) HidD_SetFeature(h, report, caps.FeatureReportByteLength);
+      }
+      HidD_FreePreparsedData(pre);
+    }
+    CloseHandle(h);
+  }
+  SetupDiDestroyDeviceInfoList(set);
+}
+
+static void backlightSet(int level) {
+  backlightAcpi(level);
+  backlightHid(level);
+}
+
+// The brightness G-Helper has saved (plugged in / on battery), or its default.
+static int backlightNormal(void) {
+  int level = 1;
+  GHelperConfig *c = malloc(sizeof *c);
+  if (c && gHelperConfigRead(c)) level = gHelperInt(c, pluggedIn() ? "keyboard_brightness" : "keyboard_brightness_ac", 1);
+  free(c);
+  return level < 0 ? 0 : level > 3 ? 3 : level;
+}
+
+static void backlightOff(bool off) {
+  if (off == gBacklightOff) return;
+  gBacklightOff = off;
+  int level = off ? 0 : backlightNormal();
+  backlightSet(level);
+  LOG("keyboard backlight %s (%d)\n", off ? "off: fullscreen video" : "back on", level);
+}
+
+// ---- media sessions (thread)
+
+typedef HRESULT (WINAPI *RoInitializeFn)(int);
+typedef HRESULT (WINAPI *RoGetActivationFactoryFn)(HSTRING, REFIID, void **);
+typedef HRESULT (WINAPI *WindowsCreateStringFn)(PCWSTR, UINT32, HSTRING *);
+typedef HRESULT (WINAPI *WindowsDeleteStringFn)(HSTRING);
+typedef PCWSTR (WINAPI *WindowsGetStringRawBufferFn)(HSTRING, UINT32 *);
+static RoGetActivationFactoryFn pRoGetActivationFactory;
+static WindowsCreateStringFn pWindowsCreateString;
+static WindowsDeleteStringFn pWindowsDeleteString;
+static WindowsGetStringRawBufferFn pWindowsGetStringRawBuffer;
+
+// WinRT calls by vtable slot (IInspectable takes 0-5).
+typedef HRESULT (STDMETHODCALLTYPE *GetPtrFn)(void *self, void **out);
+typedef HRESULT (STDMETHODCALLTYPE *GetU32Fn)(void *self, UINT32 *out);
+typedef HRESULT (STDMETHODCALLTYPE *GetAtFn)(void *self, UINT32 index, void **out);
+typedef HRESULT (STDMETHODCALLTYPE *GetI32Fn)(void *self, INT32 *out);
+#define VT(obj, slot) ((*(void ***)(obj))[slot])
+#define RELEASE(obj) ((ULONG (STDMETHODCALLTYPE *)(void *))VT(obj, 2))(obj)
+
+static const GUID IID_SessionManagerStatics = { 0x2050c4ee, 0x11a0, 0x57de, { 0xae, 0xd7, 0xc9, 0x7c, 0x70, 0x33, 0x82, 0x45 } };
+static const GUID IID_AsyncInfo = { 0x00000036, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+static const PROPERTYKEY PKEY_AumId = { { 0x9f4c2855, 0x9f79, 0x4b39, { 0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3 } }, 5 };
+
+static void *mediaManager(void) {
+  static void *manager;
+  if (manager || !pRoGetActivationFactory) return manager;
+  static const wchar_t cls[] = L"Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager";
+  HSTRING name;
+  if (FAILED(pWindowsCreateString(cls, (UINT32)wcslen(cls), &name))) return NULL;
+  void *statics = NULL, *op = NULL, *info = NULL;
+  if (SUCCEEDED(pRoGetActivationFactory(name, &IID_SessionManagerStatics, &statics)) &&
+      SUCCEEDED(((GetPtrFn)VT(statics, 6))(statics, &op)) &&  // RequestAsync
+      SUCCEEDED(((HRESULT (STDMETHODCALLTYPE *)(void *, REFIID, void **))VT(op, 0))(op, &IID_AsyncInfo, &info))) {
+    INT32 status = 0;  // 0 started, 1 completed
+    for (int i = 0; i < 300 && SUCCEEDED(((GetI32Fn)VT(info, 7))(info, &status)) && status == 0; i++) Sleep(10);
+    if (status == 1) ((GetPtrFn)VT(op, 8))(op, &manager);  // GetResults
+  }
+  if (info) RELEASE(info);
+  if (op) RELEASE(op);
+  if (statics) RELEASE(statics);
+  pWindowsDeleteString(name);
+  return manager;
+}
+
+// The names a window's app can have in the media sessions: its AppUserModelID (set on
+// the window or the app's package) and its program file name.
+typedef struct { wchar_t aumid[256], exe[64], base[64]; } VideoApp;
+
+static void videoAppOf(HWND w, VideoApp *a) {
+  memset(a, 0, sizeof *a);
+  if (windowExe(w, a->exe)) {
+    wcscpy(a->base, a->exe);
+    wchar_t *dot = wcsrchr(a->base, L'.');
+    if (dot) *dot = 0;
+  }
+  IPropertyStore *store;
+  if (SUCCEEDED(SHGetPropertyStoreForWindow(w, &IID_IPropertyStore, (void **)&store))) {
+    PROPVARIANT v;
+    PropVariantInit(&v);
+    if (SUCCEEDED(IPropertyStore_GetValue(store, &PKEY_AumId, &v)) && v.vt == VT_LPWSTR && v.pwszVal)
+      _snwprintf(a->aumid, 256, L"%ls", v.pwszVal);
+    PropVariantClear(&v);
+    IPropertyStore_Release(store);
+  }
+  if (!a->aumid[0]) {  // packaged apps
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (p) {
+      UINT32 len = 256;
+      typedef LONG (WINAPI *GetAumidFn)(HANDLE, UINT32 *, PWSTR);
+      GetAumidFn f = (GetAumidFn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetApplicationUserModelId");
+      if (f) f(p, &len, a->aumid);
+      CloseHandle(p);
+    }
+  }
+}
+
+static bool videoAppMatches(const VideoApp *a, const wchar_t *session) {
+  if (!session[0]) return false;
+  if (a->aumid[0] && !_wcsicmp(session, a->aumid)) return true;
+  if (a->exe[0] && !_wcsicmp(session, a->exe)) return true;
+  if (wcslen(a->base) < 3) return false;
+  wchar_t s[256], b[64];
+  _snwprintf(s, 256, L"%ls", session);
+  _snwprintf(b, 64, L"%ls", a->base);
+  CharLowerW(s);
+  CharLowerW(b);
+  return wcsstr(s, b) != NULL;  // Chrome, MSEdge, VLC, Plex, ...
+}
+
+// Is a media session of this app playing? log: list the sessions in the debug log.
+static bool videoPlaying(const VideoApp *a, bool log) {
+  void *manager = mediaManager(), *sessions = NULL;
+  if (!manager || FAILED(((GetPtrFn)VT(manager, 7))(manager, &sessions))) return false;  // GetSessions
+  UINT32 count = 0;
+  ((GetU32Fn)VT(sessions, 7))(sessions, &count);  // IVectorView::get_Size
+  bool playing = false;
+  for (UINT32 i = 0; i < count; i++) {
+    void *session = NULL, *info = NULL;
+    HSTRING id = NULL;
+    if (FAILED(((GetAtFn)VT(sessions, 6))(sessions, i, &session)) || !session) continue;  // GetAt
+    INT32 status = 0;  // 4 playing, 5 paused
+    if (SUCCEEDED(((GetPtrFn)VT(session, 6))(session, (void **)&id)) &&  // SourceAppUserModelId
+        SUCCEEDED(((GetPtrFn)VT(session, 9))(session, &info)) && info)    // GetPlaybackInfo
+      ((GetI32Fn)VT(info, 7))(info, &status);                           // PlaybackStatus
+    PCWSTR text = id ? pWindowsGetStringRawBuffer(id, NULL) : L"";
+    bool match = videoAppMatches(a, text ? text : L"");
+    if (log) LOG("  media session \"%ls\": %s%s\n", text ? text : L"", status == 4 ? "playing" : status == 5 ? "paused" : "other",
+                 match ? " (this app)" : "");
+    if (match && status == 4) playing = true;
+    if (id) pWindowsDeleteString(id);
+    if (info) RELEASE(info);
+    RELEASE(session);
+  }
+  RELEASE(sessions);
+  return playing;
+}
+
+static DWORD WINAPI videoThread(void *arg) {
+  (void)arg;
+  HMODULE combase = LoadLibraryW(L"combase.dll");
+  RoInitializeFn roInit = combase ? (RoInitializeFn)(void *)GetProcAddress(combase, "RoInitialize") : NULL;
+  if (combase) {
+    pRoGetActivationFactory = (RoGetActivationFactoryFn)(void *)GetProcAddress(combase, "RoGetActivationFactory");
+    pWindowsCreateString = (WindowsCreateStringFn)(void *)GetProcAddress(combase, "WindowsCreateString");
+    pWindowsDeleteString = (WindowsDeleteStringFn)(void *)GetProcAddress(combase, "WindowsDeleteString");
+    pWindowsGetStringRawBuffer = (WindowsGetStringRawBufferFn)(void *)GetProcAddress(combase, "WindowsGetStringRawBuffer");
+  }
+  if (!roInit || !pRoGetActivationFactory || !pWindowsCreateString || !pWindowsDeleteString || !pWindowsGetStringRawBuffer) {
+    LOG("video: Windows media sessions not available\n");
+    pRoGetActivationFactory = NULL;
+  } else {
+    roInit(1);  // RO_INIT_MULTITHREADED
+  }
+  HWND checked = NULL;
+  VideoApp app;
+  int last = -1;
+  for (;;) {
+    WaitForSingleObject(gVideoWake, gVideoWindow ? 1000 : INFINITE);
+    HWND w = gVideoWindow;
+    if (!w) { checked = NULL; last = -1; continue; }
+    bool fresh = w != checked;
+    if (fresh) {
+      checked = w;
+      last = -1;
+      videoAppOf(w, &app);
+      LOG("video: fullscreen window of %ls (AppUserModelID \"%ls\")\n", app.exe, app.aumid);
+    }
+    int playing = pRoGetActivationFactory && videoPlaying(&app, fresh);
+    if (playing != last) {
+      last = playing;
+      PostMessageW(gWnd, WM_VIDEO_PLAYING, (WPARAM)playing, (LPARAM)w);
+    }
+  }
+  return 0;
+}
+
+// ---- fullscreen
+
+static bool fullscreenWindow(HWND w) {
+  if (!w || !IsWindowVisible(w) || IsIconic(w) || w == gWnd) return false;
+  if (IsZoomed(w) && (GetWindowLongW(w, GWL_STYLE) & WS_CAPTION)) return false;  // maximized (with an auto-hiding taskbar)
+  wchar_t cls[64];
+  if (GetClassNameW(w, cls, 64) && (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") || !wcscmp(cls, L"Shell_TrayWnd")))
+    return false;
+  RECT r;
+  MONITORINFO mi = { .cbSize = sizeof mi };
+  if (!GetWindowRect(w, &r) || !GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+  return r.left <= mi.rcMonitor.left && r.top <= mi.rcMonitor.top && r.right >= mi.rcMonitor.right &&
+         r.bottom >= mi.rcMonitor.bottom;
+}
+
+// Fullscreen or foreground changed: which window to check, if any.
+static void videoEvaluate(void) {
+  if (!gWnd) return;
+  HWND fg = gVideoBacklight ? GetForegroundWindow() : NULL;
+  HWND w = fullscreenWindow(fg) ? fg : NULL;
+  if (w != gVideoWindow) {
+    gVideoWindow = w;
+    if (gVideoWake) SetEvent(gVideoWake);
+  }
+  if (!w) backlightOff(false);
+}
+
+// From the media session thread.
+static void videoPlayingChanged(bool playing, HWND w) {
+  if (w != gVideoWindow) return;  // stale
+  backlightOff(playing);
+}
+
+// After loading settings, and at startup. Main thread of the running copy only.
+static void videoUpdate(void) {
+  if (!gWnd) return;
+  if (gVideoBacklight && !gVideoWake) {
+    gVideoWake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    HANDLE t = CreateThread(NULL, 0, videoThread, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+  }
+  APPBARDATA abd = { .cbSize = sizeof abd, .hWnd = gWnd, .uCallbackMessage = WM_APPBAR_NOTIFY };
+  if (gVideoBacklight && !gAppBar) gAppBar = SHAppBarMessage(ABM_NEW, &abd) != 0;  // for ABN_FULLSCREENAPP
+  if (!gVideoBacklight && gAppBar) { SHAppBarMessage(ABM_REMOVE, &abd); gAppBar = false; }
+  windowWatchUpdate();
+  videoEvaluate();
+}
+
+// Quitting: the backlight back on, and the app bar away.
+static void videoQuit(void) {
+  backlightOff(false);
+  if (gAppBar) {
+    APPBARDATA abd = { .cbSize = sizeof abd, .hWnd = gWnd };
+    SHAppBarMessage(ABM_REMOVE, &abd);
+    gAppBar = false;
+  }
+}
+
 // ---------------------------------------------------------------- title bar colors
 //
 // Windows of the apps in "titleBarColors" get a title bar in that app's color, set from
@@ -2767,10 +3081,11 @@ static void windowWatchUpdate(void) {
     gTbHook = SetWinEventHook(want == 2 ? EVENT_OBJECT_DESTROY : EVENT_OBJECT_SHOW, want == 2 ? EVENT_OBJECT_HIDE : EVENT_OBJECT_SHOW,
                               NULL, tbEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
   have = gTbHook ? want : 0;
-  if (gIconCount && !gFgHook)
+  bool fg = gIconCount || gVideoBacklight;
+  if (fg && !gFgHook)
     gFgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, fgEvent, 0, 0,
                               WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-  if (!gIconCount && gFgHook) { UnhookWinEvent(gFgHook); gFgHook = NULL; }
+  if (!fg && gFgHook) { UnhookWinEvent(gFgHook); gFgHook = NULL; }
 }
 
 // After loading settings: watch for windows only if there are apps, and update the
@@ -3027,7 +3342,8 @@ static void debugFinish(void) {
 #define FOUND_ICONS   256
 #define FOUND_STEAM   4096
 #define FOUND_GAMEMODES 8192
-#define FOUND_ALL     ((511 & ~FOUND_FREE & ~128) | FOUND_STEAM | FOUND_GAMEMODES)  // 128: was keyRemapsForLayout (1.27-1.30)
+#define FOUND_VIDEO   16384
+#define FOUND_ALL     ((511 & ~FOUND_FREE & ~128) | FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO)  // 128: was keyRemapsForLayout (1.27-1.30)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
@@ -3040,7 +3356,7 @@ typedef struct {
   int tbAppCount;
   COLORREF tbOldColor;  // darkTitleBarColor (1.20 only), for converting to titleBarColors
   char iconFolder[MAX_PATH];
-  bool steamModes;
+  bool steamModes, videoBacklight;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
   int gameModeCount;
@@ -3335,7 +3651,10 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     }
 
     inRemaps = inColors = inOldApps = inLayouts = inBalanced = inGameModes = false;
-    if (!strcmp(key, "steamChangesGHelperModes")) {
+    if (!strcmp(key, "turnKeyboardBacklightOffOnFullscreenVideoPlayback")) {
+      if (!yamlBool(value, &st->videoBacklight)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_VIDEO;
+    } else if (!strcmp(key, "steamChangesGHelperModes")) {
       if (!yamlBool(value, &st->steamModes)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_STEAM;
     } else if (!strcmp(key, "steamGameModes")) {
@@ -3441,6 +3760,11 @@ static const char kHelpSteam[] =
   "# - a running Steam game gets turbo (or its mode in steamGameModes), and the mode you\n"
   "#   had before comes back when it ends.\n"
   "# Modes you change yourself in G-Helper meanwhile are kept. false turns this off.\n";
+static const char kHelpVideo[] =
+  "# Turns the keyboard backlight off while a video plays in fullscreen, in any app that\n"
+  "# shows up in the Windows media controls (Plex, YouTube in Chrome or Edge, VLC, ...),\n"
+  "# and back on (to G-Helper's brightness) when you pause, leave fullscreen or switch to\n"
+  "# another window. ASUS laptops (TUF and ROG).\n";
 static const char kHelpGameModes[] =
   "# Performance modes for specific Steam games. Win-Helper fills this in by itself: when\n"
   "# you switch G-Helper to another mode while a game is running, that mode is used for the\n"
@@ -3531,7 +3855,8 @@ static void settingsWrite(void) {
     yamlPut(f, gGameNames[i]);
     fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
   }
-  fprintf(f, "\n%s", kHelpRemaps);
+  fprintf(f, "\n%sturnKeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%s", kHelpVideo,
+          gVideoBacklight ? "true" : "false", kHelpRemaps);
   AcquireSRWLockShared(&gRemapLock);
   fputs(gRemapCount ? "keyRemaps:\n" : "keyRemaps: {}\n", f);
   for (int i = 0; i < gRemapCount; i++) {
@@ -3734,6 +4059,9 @@ static void settingsApply(Settings *st, bool userEdit) {
   gGameModeCount = st->gameModeCount;
   gSteamModes = st->steamModes;
   if (steamChanged) steamUpdate();
+  bool videoChanged = st->videoBacklight != gVideoBacklight;
+  gVideoBacklight = st->videoBacklight;
+  if (videoChanged) videoUpdate();
   LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
       "threeFingerDragJumpThreshold %.1f, %d title bar colors, %d key remaps\n", gRunAtStartup, gRunAsAdmin, gCheckUpdates,
       gJumpMm, gTbAppCount, gRemapCount);
@@ -3742,7 +4070,7 @@ static void settingsApply(Settings *st, bool userEdit) {
   // Settings added since: insert just those, keeping the user's file (and comments) as is.
   if ((st->found & FOUND_SPEED) && !(st->found & FOUND_OBSOLETE)) settingsRemoveLine("threeFingerDragSpeed", kHelpSpeedOld);
   int missing = FOUND_ALL & ~st->found;
-  if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | FOUND_STEAM | FOUND_GAMEMODES))) {
+  if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO))) {
     if (missing & FOUND_UPDATES)
       settingsInsertLine(kHelpUpdates, "checkForUpdatesOnStart: true", "# Some touchpads briefly report");
     if (missing & FOUND_JUMP)
@@ -3755,6 +4083,8 @@ static void settingsApply(Settings *st, bool userEdit) {
       settingsInsertLine(kHelpSteam, "steamChangesGHelperModes: true", "# Key remaps");
     if (missing & FOUND_GAMEMODES)
       settingsInsertLine(kHelpGameModes, "steamGameModes: {}", "# Key remaps");
+    if (missing & FOUND_VIDEO)
+      settingsInsertLine(kHelpVideo, "turnKeyboardBacklightOffOnFullscreenVideoPlayback: true", "# Key remaps");
   } else if (missing || (st->found & FOUND_OBSOLETE)) {
     settingsWrite();
   }
@@ -3773,7 +4103,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = true;  // for anything the file leaves out
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = true;  // for anything the file leaves out
   st->jump = 0;  // off: only some touchpads need it
   st->tbOldColor = RGB(0x20, 0x20, 0x20);
 }
@@ -4156,6 +4486,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_SETTINGS) { KillTimer(w, TIMER_SETTINGS); settingsLoad(true); return 0; }
       if (wp == TIMER_ICONS) { KillTimer(w, TIMER_ICONS); iconsLoad(); return 0; }
       if (wp == TIMER_STEAM_ECO) { steamEcoTimer(); return 0; }
+      if (wp == TIMER_BACKLIGHT) { KillTimer(w, TIMER_BACKLIGHT); if (gBacklightOff) backlightSet(0); return 0; }
       if (wp == TIMER_STEAM_WINDOWS) { KillTimer(w, TIMER_STEAM_WINDOWS); steamRecheck(); return 0; }
       if (wp == TIMER_UPDATE_CHECK) { KillTimer(w, TIMER_UPDATE_CHECK); if (gCheckUpdates) updateCheck(true); return 0; }
       if (wp == TIMER_TRAY_RETRY) { trayAdd(); return 0; }
@@ -4171,7 +4502,16 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_POWERBROADCAST:
       if (wp == PBT_APMPOWERSTATUSCHANGE) steamPowerChanged();
+      // G-Helper sets the backlight again after these: turn it off again after it.
+      if ((wp == PBT_APMPOWERSTATUSCHANGE || wp == PBT_APMRESUMEAUTOMATIC) && gBacklightOff)
+        SetTimer(w, TIMER_BACKLIGHT, 2000, NULL);
       return TRUE;
+    case WM_APPBAR_NOTIFY:
+      if (wp == ABN_FULLSCREENAPP) videoEvaluate();
+      return 0;
+    case WM_VIDEO_PLAYING:
+      videoPlayingChanged(wp != 0, (HWND)lp);
+      return 0;
     case WM_DEBUG_ESCAPE:
       if (gDebugOn) debugFinish();
       return 0;
@@ -4326,6 +4666,7 @@ static int run(void) {
   settingsLoad(false);
   iconsUpdate();
   steamUpdate();
+  videoUpdate();
   titleBarsUpdate();  // the first settingsLoad ran before there was a window, and this one
                       // skips the unchanged file: title bars wouldn't be colored until an edit
   settingsWatchStart();

@@ -24,6 +24,8 @@ Small Windows background app that makes a Windows laptop behave more like a Mac:
 - **Title bar colors** for apps that don't follow Windows' dark mode (see
   [Title bar colors](#title-bar-colors)).
 - **App icons**: replace any app's icon with your own (see [App icons](#app-icons)).
+- **Keyboard backlight off during fullscreen videos** on ASUS laptops (see
+  [Keyboard backlight and videos](#keyboard-backlight-and-videos)).
 - **Steam and G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on
   (when plugged in) and games run in turbo (see [Steam and G-Helper](#steam-and-g-helper)).
 
@@ -185,6 +187,23 @@ steamGameModes:
 - Starting a game without opening Steam's window (from a desktop shortcut, say) still
   switches the performance mode, but can't turn the GPU on in time for that launch.
 
+## Keyboard backlight and videos
+
+On ASUS laptops (TUF and ROG), the keyboard backlight turns off while a video plays in
+fullscreen, and comes back when you pause, leave fullscreen or switch to another window.
+
+- It works in any app that shows up in the Windows media controls (the popup with play and
+  pause you get with the volume keys): Plex, YouTube in Chrome or Edge, Firefox, VLC, and
+  so on. The fullscreen window and the playing app have to be the same app, so a fullscreen
+  game with music playing in the background doesn't count.
+- In a browser, Windows only knows that the browser is playing, not which tab: a browser in
+  F11 fullscreen with music in another tab counts as a video.
+- The backlight comes back at the brightness G-Helper has saved for plugged in or battery.
+- The backlight is set the way G-Helper does it: through ASUS's system driver on TUF
+  models, and through the keyboard's lighting controller on ROG models. Only the
+  brightness changes, not colours or effects.
+- `turnKeyboardBacklightOffOnFullscreenVideoPlayback: false` turns it off.
+
 ## Setup
 
 1. In **Settings → Bluetooth & devices → Touchpad**, set three-finger swipes and taps to
@@ -217,6 +236,7 @@ titleBarColors: {}
 appIconsFolder: ""
 steamChangesGHelperModes: true
 steamGameModes: {}
+turnKeyboardBacklightOffOnFullscreenVideoPlayback: true
 keyRemaps:
   Ctrl+D: Delete
   # ... the other key remaps
@@ -234,6 +254,7 @@ The file starts with a comment explaining every setting. (Versions up to 1.8 use
 | `titleBarColors` | Apps whose title bar gets a color, see [Title bar colors](#title-bar-colors). `{}` (the default) means none |
 | `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (when plugged in) and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
+| `turnKeyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Keyboard backlight and videos](#keyboard-backlight-and-videos). `true` by default |
 | `appIconsFolder` | Folder with replacement app icons, see [App icons](#app-icons). `""` (the default) means `%APPDATA%\Win-Helper\icons`. Environment variables like `%USERPROFILE%` work |
 | `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
 
