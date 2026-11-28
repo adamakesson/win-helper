@@ -2335,8 +2335,8 @@ static void iconsUpdate(void) {
 // "steamChangesGHelperModes": while G-Helper (the ASUS laptop app) is running, Steam
 // changes its modes, by sending G-Helper's own hotkeys (see its InputDispatcher.cs):
 // - a Steam window opening turns the GPU on (Standard) if it was in Eco, so it's ready
-//   before a game starts; with Steam's windows closed and no game running it goes back to
-//   Eco after 5 seconds, if it's still on;
+//   before a game starts, while plugged in; with Steam's windows closed (or on battery)
+//   and no game running it goes back to Eco after 5 seconds, if it's still on;
 // - a running Steam game gets turbo, or its mode in "steamGameModes", and the mode from
 //   before comes back when it ends. A mode switched to during a game is remembered for
 //   it in steamGameModes (written into settings.yaml).
@@ -2489,15 +2489,33 @@ static BOOL CALLBACK steamEnum(HWND w, LPARAM lp) {
   return TRUE;
 }
 
-// Eco 5 seconds after Steam and its games are all closed, if the GPU was turned on here.
-static void steamEcoCheck(void) {
-  if (gGpuOnByUs && !gSteamOpen && !gSteamGame) SetTimer(gWnd, TIMER_STEAM_ECO, 5000, NULL);
+static bool pluggedIn(void) {
+  SYSTEM_POWER_STATUS ps;
+  return !GetSystemPowerStatus(&ps) || ps.ACLineStatus != 0;  // 1 plugged in, 255 unknown: as plugged in
+}
+
+// The GPU is wanted while a Steam window is open and the laptop is plugged in. Turned on
+// here (from Eco) when it is; back to Eco 5 seconds after it isn't, once no game is
+// running (switching the GPU off under a game can crash it).
+static void steamGpuUpdate(void) {
+  bool want = gSteamOpen && pluggedIn();
+  if (want && !gGpuOnByUs) {
+    GHelperConfig *c = malloc(sizeof *c);
+    if (c && gHelperReady(c) && gHelperInt(c, "gpu_mode", -1) == GH_GPU_ECO && gHelperInt(c, "gpu_auto", 0) != 1) {
+      gHelperSetGpu(c, GH_GPU_STANDARD);
+      gGpuOnByUs = true;
+    }
+    free(c);
+  }
+  if (gGpuOnByUs && !want && !gSteamGame) SetTimer(gWnd, TIMER_STEAM_ECO, 5000, NULL);
   else KillTimer(gWnd, TIMER_STEAM_ECO);
 }
 
+static void steamEcoCheck(void) { steamGpuUpdate(); }
+
 static void steamEcoTimer(void) {
   KillTimer(gWnd, TIMER_STEAM_ECO);
-  if (!gGpuOnByUs || gSteamOpen || gSteamGame) return;
+  if (!gGpuOnByUs || (gSteamOpen && pluggedIn()) || gSteamGame) return;
   gGpuOnByUs = false;
   GHelperConfig *c = malloc(sizeof *c);
   if (c && gHelperReady(c) && gHelperInt(c, "gpu_mode", -1) == GH_GPU_STANDARD && gHelperInt(c, "gpu_auto", 0) != 1)
@@ -2506,19 +2524,18 @@ static void steamEcoTimer(void) {
   free(c);
 }
 
+// Plugged in or unplugged (WM_POWERBROADCAST).
+static void steamPowerChanged(void) {
+  if (!gSteamModes || !gWnd) return;
+  LOG("power: %s\n", pluggedIn() ? "plugged in" : "on battery");
+  steamGpuUpdate();
+}
+
 static void steamOpenChanged(bool open) {
   if (open == gSteamOpen) return;
   gSteamOpen = open;
   LOG("Steam window %s\n", open ? "open" : "closed");
-  if (open && !gGpuOnByUs) {
-    GHelperConfig *c = malloc(sizeof *c);
-    if (c && gHelperReady(c) && gHelperInt(c, "gpu_mode", -1) == GH_GPU_ECO && gHelperInt(c, "gpu_auto", 0) != 1) {
-      gHelperSetGpu(c, GH_GPU_STANDARD);
-      gGpuOnByUs = true;
-    }
-    free(c);
-  }
-  steamEcoCheck();
+  steamGpuUpdate();
 }
 
 // Steam's windows, again: after windows were hidden or closed.
@@ -3417,9 +3434,10 @@ static const char kHelpJump[] =
   "# you start a drag fast, try 2.\n";
 static const char kHelpSteam[] =
   "# While G-Helper is running, Steam changes its modes:\n"
-  "# - the GPU is turned on (Standard mode) while a Steam window is open, so it's ready\n"
-  "#   before you start a game. When Steam's windows are closed and no game is running, it\n"
-  "#   goes back to Eco after 5 seconds, if it was in Eco before;\n"
+  "# - while plugged in, the GPU is turned on (Standard mode) while a Steam window is open,\n"
+  "#   so it's ready before you start a game. When Steam's windows are closed (or you\n"
+  "#   unplug) and no game is running, it goes back to Eco after 5 seconds, if it was in\n"
+  "#   Eco before;\n"
   "# - a running Steam game gets turbo (or its mode in steamGameModes), and the mode you\n"
   "#   had before comes back when it ends.\n"
   "# Modes you change yourself in G-Helper meanwhile are kept. false turns this off.\n";
@@ -4151,6 +4169,9 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_UPDATE_RESULT:
       updateResult((UpdateResult *)lp);
       return 0;
+    case WM_POWERBROADCAST:
+      if (wp == PBT_APMPOWERSTATUSCHANGE) steamPowerChanged();
+      return TRUE;
     case WM_DEBUG_ESCAPE:
       if (gDebugOn) debugFinish();
       return 0;

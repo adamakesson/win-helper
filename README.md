@@ -24,8 +24,8 @@ Small Windows background app that makes a Windows laptop behave more like a Mac:
 - **Title bar colors** for apps that don't follow Windows' dark mode (see
   [Title bar colors](#title-bar-colors)).
 - **App icons**: replace any app's icon with your own (see [App icons](#app-icons)).
-- **Steam and G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on and
-  games run in turbo (see [Steam and G-Helper](#steam-and-g-helper)).
+- **Steam and G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on
+  (when plugged in) and games run in turbo (see [Steam and G-Helper](#steam-and-g-helper)).
 
 ## Three-finger drag
 
@@ -152,10 +152,12 @@ app's icon: `Plex.ico` or `Plex.png` replaces the icon of `Plex.exe`. The folder
 On ASUS laptops with [G-Helper](https://github.com/seerge/g-helper) running, Steam changes
 G-Helper's modes:
 
-- **GPU:** opening a Steam window (library, store, Big Picture) turns the GPU on
-  (G-Helper's Standard mode) if it's in Eco, so it's ready before you start a game. When
-  Steam's windows are closed (or closed to the tray) and no game is running, it goes back
-  to Eco after 5 seconds. A GPU in Optimized or Ultimate mode is left alone, and so is a
+- **GPU:** while plugged in, opening a Steam window (library, store, Big Picture) turns
+  the GPU on (G-Helper's Standard mode) if it's in Eco, so it's ready before you start a
+  game. Plugging in with Steam open turns it on too. When Steam's windows are closed (or
+  closed to the tray), or you unplug, and no game is running, it goes back to Eco after 5
+  seconds; unplugging during a game waits until the game has ended. On battery the GPU
+  stays in Eco. A GPU in Optimized or Ultimate mode is left alone, and so is a
   GPU you switched yourself meanwhile.
 - **Performance mode:** a running Steam game gets **turbo**, or the mode it has in
   `steamGameModes`. When it ends, the mode you had before comes back.
@@ -230,7 +232,7 @@ The file starts with a comment explaining every setting. (Versions up to 1.8 use
 | `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
 | `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
 | `titleBarColors` | Apps whose title bar gets a color, see [Title bar colors](#title-bar-colors). `{}` (the default) means none |
-| `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
+| `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (when plugged in) and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
 | `appIconsFolder` | Folder with replacement app icons, see [App icons](#app-icons). `""` (the default) means `%APPDATA%\Win-Helper\icons`. Environment variables like `%USERPROFILE%` work |
 | `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
