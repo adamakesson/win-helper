@@ -1,5 +1,5 @@
 # Publishes a GitHub release whenever the version in version.h changes:
-# builds macify.exe from the source and attaches it to release v<version>.
+# builds win-helper.exe from the source and attaches it to release v<version>.
 name: Release
 
 on:
@@ -24,7 +24,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v=$(sed -n 's/^#define MACIFY_VERSION_STR "\(.*\)"/\1/p' version.h)
+          v=$(sed -n 's/^#define APP_VERSION_STR "\(.*\)"/\1/p' version.h)
           echo "version=$v" >> "$GITHUB_OUTPUT"
           if gh release view "v$v" > /dev/null 2>&1; then
             echo "Release v$v already exists, nothing to do."
@@ -52,9 +52,11 @@ jobs:
             echo
             echo "## Install or update"
             echo
-            echo 'Already using Macify: tray icon → **Check for updates**.'
+            echo 'Already using Win-Helper: tray icon → **Check for updates**.'
             echo
-            echo 'New install: download `macify.exe`, run it and accept the UAC prompt. It installs itself in `C:\Program Files\Macify` and starts with Windows. Before the first drag, set three-finger swipes and taps to **Nothing** and turn off **Tap twice and drag to multi-select** in Settings → Bluetooth & devices → Touchpad.'
+            echo 'New install: download `win-helper.exe`, run it and accept the UAC prompt. It installs itself in `C:\Program Files\Win-Helper` and starts with Windows. Before the first drag, set three-finger swipes and taps to **Nothing** and turn off **Tap twice and drag to multi-select** in Settings → Bluetooth & devices → Touchpad.'
           } > notes.md
-          gh release create "v$VERSION" macify.exe \
-            --title "Macify $VERSION" --notes-file notes.md --target "$GITHUB_SHA"
+          # Copies installed before the rename (Macify, up to 1.31) look for macify.exe.
+          cp win-helper.exe macify.exe
+          gh release create "v$VERSION" win-helper.exe macify.exe \
+            --title "Win-Helper $VERSION" --notes-file notes.md --target "$GITHUB_SHA"

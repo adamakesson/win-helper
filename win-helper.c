@@ -1,17 +1,17 @@
-// Macify: Mac-style three finger drag, keyboard shortcuts and Ctrl/Alt-click for Windows.
+// Win-Helper: Mac-style three finger drag, keyboard shortcuts and Ctrl/Alt-click for Windows.
 //
 // No settings UI: all preferences are the constants below; edit and rebuild.
 // A tray icon (three dots) has a Quit item.
 // Before use, in Windows Settings > Bluetooth & devices > Touchpad:
 //   - Three-finger gestures: Swipes = Nothing, Taps = Nothing
 //   - Turn off "Tap twice and drag to multi-select"
-// To stop it: tray icon > Quit (or taskkill /im macify.exe)
-// Installing: run macify.exe from anywhere (e.g. Downloads). After one UAC prompt it copies
-// itself to C:\Program Files\Macify, registers the startup task for that copy and starts
-// it. Running a newer macify.exe the same way updates it: the running copy is closed and
-// replaced. It also keeps a "Macify" Start menu shortcut.
+// To stop it: tray icon > Quit (or taskkill /im win-helper.exe)
+// Installing: run win-helper.exe from anywhere (e.g. Downloads). After one UAC prompt it copies
+// itself to C:\Program Files\Win-Helper, registers the startup task for that copy and starts
+// it. Running a newer win-helper.exe the same way updates it: the running copy is closed and
+// replaced. It also keeps a "Win-Helper" Start menu shortcut.
 // Start with Windows as administrator: on first run (one UAC prompt) it registers a
-// scheduled task "Macify" that starts it elevated at logon. Whenever it is
+// scheduled task "Win-Helper" that starts it elevated at logon. Whenever it is
 // started without admin rights while that task exists, it starts the task instead, so
 // there is never another prompt. Turn it on/off from the tray menu.
 //
@@ -44,9 +44,9 @@
 // Earlier versions were called three-finger-drag: their settings, startup task and
 // Start menu shortcut are taken over automatically.
 //
-// Settings file: %APPDATA%\Macify\settings.yaml (tray menu > Edit settings), created
+// Settings file: %APPDATA%\Win-Helper\settings.yaml (tray menu > Edit settings), created
 // with the defaults, picked up as soon as it is saved:
-//   "runAtStartup": true                start Macify when you log in
+//   "runAtStartup": true                start Win-Helper when you log in
 //   "runAsAdministrator": true          run with admin rights (so it also works in admin
 //                                       windows) via a scheduled task, without prompts
 //   "checkForUpdatesOnStart": true      shortly after starting, check GitHub for a newer
@@ -56,7 +56,7 @@
 // compares how far (and how fast) your finger moved with how far Windows moved the
 // cursor, and builds Windows' speed curve from that. The drag then uses that curve, so
 // it matches your touchpad settings. The curve is saved in
-// %APPDATA%\Macify\speed-curve.txt and relearned if pointer settings change.
+// %APPDATA%\Win-Helper\speed-curve.txt and relearned if pointer settings change.
 
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -127,8 +127,10 @@
 #define TIMER_ICONS 6
 #define TIMER_UPDATE_CHECK 5
 #define UPDATE_CHECK_DELAY_MS 30000  // after starting: give the network time to come up after login
-#define TASK_NAME L"Macify"
-#define OLD_NAME L"three-finger-drag"  // previous name: data folder, task, mutex
+#define TASK_NAME L"Win-Helper"
+#define OLD_NAME L"three-finger-drag"  // first name: data folder, task, mutex
+#define OLD_NAME2 L"Macify"            // second name (up to 1.31): the same, plus its window,
+                                       // Program Files folder, shortcut and uninstall entry
 #define ID_QUIT 100
 #define WM_HOOK_LIFT (WM_APP + 3)
 #define INPUT_MAGIC 0x54464421  // dwExtraInfo on everything we inject, so our hooks ignore it
@@ -140,10 +142,11 @@
 #define ID_UPDATE 105
 #define ID_AUTOUPDATE 107
 #define ID_RESET 108
-#define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Macify"
+#define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Win-Helper"
+#define OLD_UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Macify"
 #define WM_UPDATE_RESULT (WM_APP + 5)
 #define WM_DEBUG_ESCAPE (WM_APP + 6)
-#define UPDATE_API L"https://api.github.com/repos/adamakesson/macify/releases/latest"
+#define UPDATE_API L"https://api.github.com/repos/adamakesson/win-helper/releases/latest"
 
 // speed-curve learning
 #define LEARN_BINS          16
@@ -222,7 +225,7 @@ static volatile HWND gHookWnd;          // remap thread's window
 static volatile bool gPhysCtrl, gPhysAlt;  // physical Ctrl / Alt held (set by the remap thread)
 static bool gDragRight;                 // current three-finger drag uses the right button
 static HANDLE gMutex;
-static UINT gQuitMsg;  // "MacifyQuit": a newer copy asks the running one to close
+static UINT gQuitMsg;  // "Win-HelperQuit": a newer copy asks the running one to close
 static void toggleSetting(bool *value);
 
 static double gBinMm[LEARN_BINS], gBinPx[LEARN_BINS];
@@ -473,9 +476,9 @@ static void readSettingsSig(int sig[3]) {
 static bool curvePath(wchar_t *path, size_t n, bool createDir) {
   const wchar_t *appData = _wgetenv(L"APPDATA");
   if (!appData) return false;
-  _snwprintf(path, n, L"%ls\\Macify", appData);
+  _snwprintf(path, n, L"%ls\\Win-Helper", appData);
   if (createDir) CreateDirectoryW(path, NULL);
-  _snwprintf(path, n, L"%ls\\Macify\\speed-curve.txt", appData);
+  _snwprintf(path, n, L"%ls\\Win-Helper\\speed-curve.txt", appData);
   return true;
 }
 
@@ -485,7 +488,7 @@ static void curveSave(void) {
   _snwprintf(tmp, MAX_PATH + 8, L"%ls.tmp", path);
   FILE *f = _wfopen(tmp, L"w");
   if (!f) return;
-  fprintf(f, "# Macify learned speed curve: bin speed_mm_per_s finger_mm cursor_px\n");
+  fprintf(f, "# Win-Helper learned speed curve: bin speed_mm_per_s finger_mm cursor_px\n");
   fprintf(f, "settings %d %d %d\n", gSettingsSig[0], gSettingsSig[1], gSettingsSig[2]);
   for (int b = 0; b < LEARN_BINS; b++)
     fprintf(f, "%d %.1f %.3f %.3f\n", b, binSpeed(b), gBinMm[b], gBinPx[b]);
@@ -1276,7 +1279,7 @@ static DWORD WINAPI remapThread(LPVOID unused) {
   WNDCLASSW wc = { 0 };
   wc.lpfnWndProc = hookWndProc;
   wc.hInstance = inst;
-  wc.lpszClassName = L"MacifyRemaps";
+  wc.lpszClassName = L"Win-HelperRemaps";
   RegisterClassW(&wc);
   HWND w = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, inst, NULL);
   HHOOK kh = SetWindowsHookExW(WH_KEYBOARD_LL, keyboardHook, inst, 0);
@@ -1321,7 +1324,7 @@ static void trayAdd(void) {
   gNid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
   gNid.uCallbackMessage = WM_TRAY;
   gNid.hIcon = gIcon;
-  wcscpy(gNid.szTip, L"Macify");
+  wcscpy(gNid.szTip, L"Win-Helper");
   // Explorer may not be up yet when started at logon: keep retrying.
   if (Shell_NotifyIconW(NIM_ADD, &gNid)) KillTimer(gWnd, TIMER_TRAY_RETRY);
   else SetTimer(gWnd, TIMER_TRAY_RETRY, 2000, NULL);
@@ -1361,9 +1364,9 @@ static void showTrayMenu(void) {
   if (learned == 0) _snwprintf(status, 96, L"Pointer speed: learning, move one finger normally");
   else _snwprintf(status, 96, L"Pointer speed: %d of %d speed ranges learned", learned, LEARN_BINS);
   wchar_t title[48];
-  _snwprintf(title, 48, L"Macify %hs", MACIFY_VERSION_STR);
+  _snwprintf(title, 48, L"Win-Helper %hs", APP_VERSION_STR);
   wchar_t install[64];
-  _snwprintf(install, 64, L"Install Macify %hs", gPendingTag[0] == 'v' ? gPendingTag + 1 : gPendingTag);
+  _snwprintf(install, 64, L"Install Win-Helper %hs", gPendingTag[0] == 'v' ? gPendingTag + 1 : gPendingTag);
 
   AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title);       // name & version
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -1407,9 +1410,11 @@ static void ensureStartMenuShortcut(void) {
   if (!GetModuleFileNameW(NULL, exe, MAX_PATH)) return;
   const wchar_t *appData = _wgetenv(L"APPDATA");
   if (!appData) return;
-  _snwprintf(lnk, MAX_PATH, L"%ls\\Microsoft\\Windows\\Start Menu\\Programs\\Macify.lnk", appData);
+  _snwprintf(lnk, MAX_PATH, L"%ls\\Microsoft\\Windows\\Start Menu\\Programs\\Win-Helper.lnk", appData);
   wchar_t oldLnk[MAX_PATH];  // shortcut from before the rename
   _snwprintf(oldLnk, MAX_PATH, L"%ls\\Microsoft\\Windows\\Start Menu\\Programs\\Three-finger drag.lnk", appData);
+  DeleteFileW(oldLnk);
+  _snwprintf(oldLnk, MAX_PATH, L"%ls\\Microsoft\\Windows\\Start Menu\\Programs\\Macify.lnk", appData);
   DeleteFileW(oldLnk);
   wcscpy(dir, exe);
   wchar_t *slash = wcsrchr(dir, L'\\');
@@ -1469,13 +1474,13 @@ static bool exePath(wchar_t *exe, wchar_t *dir) {
   return true;
 }
 
-// Small state files in %APPDATA%\Macify
+// Small state files in %APPDATA%\Win-Helper
 static bool dataFile(wchar_t *path, const wchar_t *name) {
   const wchar_t *appData = _wgetenv(L"APPDATA");
   if (!appData) return false;
-  _snwprintf(path, MAX_PATH, L"%ls\\Macify", appData);
+  _snwprintf(path, MAX_PATH, L"%ls\\Win-Helper", appData);
   CreateDirectoryW(path, NULL);
-  _snwprintf(path, MAX_PATH, L"%ls\\Macify\\%ls", appData, name);
+  _snwprintf(path, MAX_PATH, L"%ls\\Win-Helper\\%ls", appData, name);
   return true;
 }
 
@@ -1529,10 +1534,11 @@ static void setInstallDeclined(bool declined) {
 // Starting at login without admin rights: the usual per-user "Run" registry entry.
 static void setRunEntry(const wchar_t *exe) {
   const wchar_t *key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-  if (!exe) { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, L"Macify"); return; }
+  RegDeleteKeyValueW(HKEY_CURRENT_USER, key, OLD_NAME2);  // from before the rename
+  if (!exe) { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, L"Win-Helper"); return; }
   wchar_t cmd[MAX_PATH + 4];
   _snwprintf(cmd, MAX_PATH + 4, L"\"%ls\"", exe);
-  RegSetKeyValueW(HKEY_CURRENT_USER, key, L"Macify", REG_SZ, cmd, (DWORD)((wcslen(cmd) + 1) * sizeof(wchar_t)));
+  RegSetKeyValueW(HKEY_CURRENT_USER, key, L"Win-Helper", REG_SZ, cmd, (DWORD)((wcslen(cmd) + 1) * sizeof(wchar_t)));
 }
 
 static void xmlEscape(const wchar_t *in, wchar_t *out, size_t n) {
@@ -1545,13 +1551,13 @@ static void xmlEscape(const wchar_t *in, wchar_t *out, size_t n) {
   out[o] = 0;
 }
 
-// Where the installed copy lives: C:\Program Files\Macify\macify.exe
+// Where the installed copy lives: C:\Program Files\Win-Helper\win-helper.exe
 static bool installedPath(wchar_t *path, wchar_t *dir) {
   const wchar_t *pf = _wgetenv(L"ProgramW6432");
   if (!pf) pf = _wgetenv(L"ProgramFiles");
   if (!pf) return false;
-  _snwprintf(dir, MAX_PATH, L"%ls\\Macify", pf);
-  _snwprintf(path, MAX_PATH, L"%ls\\Macify\\macify.exe", pf);
+  _snwprintf(dir, MAX_PATH, L"%ls\\Win-Helper", pf);
+  _snwprintf(path, MAX_PATH, L"%ls\\Win-Helper\\win-helper.exe", pf);
   return true;
 }
 
@@ -1560,25 +1566,35 @@ static bool isInstalledCopy(void) {
   return exePath(exe, dir) && installedPath(target, targetDir) && _wcsicmp(exe, target) == 0;
 }
 
-// Closes running copies of Macify except the one that asked for the install (skipPid).
+// Closes running copies of Win-Helper except the one that asked for the install (skipPid).
 // They may be elevated: their windows let this message through.
-static HWND otherInstance(DWORD skipPid) {
-  for (HWND w = NULL; (w = FindWindowExW(NULL, w, L"MacifyWindow", NULL)) != NULL;) {
-    DWORD pid = 0;
-    GetWindowThreadProcessId(w, &pid);
-    if (pid != skipPid) return w;
-  }
+// Also finds Macify (the name up to 1.31): old is set for those.
+static HWND otherInstance(DWORD skipPid, bool *old) {
+  static const wchar_t *const classes[2] = { L"Win-HelperWindow", L"MacifyWindow" };
+  for (int c = 0; c < 2; c++)
+    for (HWND w = NULL; (w = FindWindowExW(NULL, w, classes[c], NULL)) != NULL;) {
+      DWORD pid = 0;
+      GetWindowThreadProcessId(w, &pid);
+      if (pid == skipPid) continue;
+      if (old) *old = c == 1;
+      return w;
+    }
   return NULL;
 }
 
 static bool stopRunningInstance(DWORD skipPid) {
-  HWND w = otherInstance(skipPid);
+  bool old = false;
+  HWND w = otherInstance(skipPid, &old);
   if (!w) return true;
-  if (!gQuitMsg) gQuitMsg = RegisterWindowMessageW(L"MacifyQuit");
-  PostMessageW(w, gQuitMsg, 0, 0);
+  if (!gQuitMsg) gQuitMsg = RegisterWindowMessageW(L"Win-HelperQuit");
+  PostMessageW(w, old ? RegisterWindowMessageW(L"MacifyQuit") : gQuitMsg, 0, 0);
+  if (old) {  // and any other copy
+    for (int i = 0; i < 50 && otherInstance(skipPid, NULL) == w; i++) Sleep(100);
+    return stopRunningInstance(skipPid);
+  }
   for (int i = 0; i < 50; i++) {
     Sleep(100);
-    if (!otherInstance(skipPid)) return true;
+    if (!otherInstance(skipPid, NULL)) return true;
   }
   return false;
 }
@@ -1586,12 +1602,13 @@ static bool stopRunningInstance(DWORD skipPid) {
 static bool taskExists(void) { return runHidden(L"/query /tn " TASK_NAME) == 0; }
 
 static int deleteTask(void) {
-  runHidden(L"/delete /tn " OLD_NAME L" /f");  // startup task from before the rename
+  runHidden(L"/delete /tn " OLD_NAME L" /f");  // startup tasks from before the renames
+  runHidden(L"/delete /tn " OLD_NAME2 L" /f");
   if (!taskExists()) return 0;
   return runHidden(L"/delete /tn " TASK_NAME L" /f") == 0 ? 0 : 1;
 }
 
-// Needs admin rights. Registers the "Macify" task that starts exe with admin rights: at
+// Needs admin rights. Registers the "Win-Helper" task that starts exe with admin rights: at
 // login if startup, otherwise only when started on demand (from the Start menu). Unlike a
 // plain schtasks /create, the XML also lets it run on battery and without a time limit.
 static int registerTask(const wchar_t *exe, const wchar_t *dir, bool startup, const wchar_t *user) {
@@ -1612,7 +1629,7 @@ static int registerTask(const wchar_t *exe, const wchar_t *dir, bool startup, co
   _snwprintf(xml, 8192,
     L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
     L"<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
-    L"  <RegistrationInfo><Description>Starts Macify with admin rights, so it also works in admin windows.</Description></RegistrationInfo>\r\n"
+    L"  <RegistrationInfo><Description>Starts Win-Helper with admin rights, so it also works in admin windows.</Description></RegistrationInfo>\r\n"
     L"  <Triggers>%ls</Triggers>\r\n"
     L"  <Principals><Principal id=\"Author\"><UserId>%ls</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\r\n"
     L"  <Settings>\r\n"
@@ -1630,12 +1647,15 @@ static int registerTask(const wchar_t *exe, const wchar_t *dir, bool startup, co
 
   wchar_t tmp[MAX_PATH], file[MAX_PATH], args[MAX_PATH + 64];
   GetTempPathW(MAX_PATH, tmp);
-  _snwprintf(file, MAX_PATH, L"%lsmacify-task.xml", tmp);
+  _snwprintf(file, MAX_PATH, L"%lswin-helper-task.xml", tmp);
   if (!writeUtf16(file, xml)) return 1;
   _snwprintf(args, MAX_PATH + 64, L"/create /tn " TASK_NAME L" /xml \"%ls\" /f", file);
   DWORD code = runHidden(args);
   DeleteFileW(file);
-  if (code == 0) runHidden(L"/delete /tn " OLD_NAME L" /f");
+  if (code == 0) {  // startup tasks from before the renames
+    runHidden(L"/delete /tn " OLD_NAME L" /f");
+    runHidden(L"/delete /tn " OLD_NAME2 L" /f");
+  }
   return code == 0 ? 0 : 1;
 }
 
@@ -1646,11 +1666,11 @@ static void registerUninstallEntry(const wchar_t *exe, const wchar_t *dir) {
   if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, UNINSTALL_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS) return;
   wchar_t text[MAX_PATH + 32];
   #define SETSTR(name, value) RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)(value), (DWORD)((wcslen(value) + 1) * sizeof(wchar_t)))
-  SETSTR(L"DisplayName", L"Macify");
-  _snwprintf(text, MAX_PATH + 32, L"%hs", MACIFY_VERSION_STR);
+  SETSTR(L"DisplayName", L"Win-Helper");
+  _snwprintf(text, MAX_PATH + 32, L"%hs", APP_VERSION_STR);
   SETSTR(L"DisplayVersion", text);
   SETSTR(L"Publisher", L"adamakesson");
-  SETSTR(L"URLInfoAbout", L"https://github.com/adamakesson/macify");
+  SETSTR(L"URLInfoAbout", L"https://github.com/adamakesson/win-helper");
   SETSTR(L"InstallLocation", dir);
   _snwprintf(text, MAX_PATH + 32, L"\"%ls\",0", exe);
   SETSTR(L"DisplayIcon", text);
@@ -1677,6 +1697,22 @@ static int configureTask(const wchar_t *user) {
 
 // Runs elevated (--install): copies this exe to Program Files (closing the running copy,
 // which keeps it locked) and sets up the task as settings.yaml says.
+static void migrateOldData(void);
+static void deleteFolder(const wchar_t *dir);
+
+// What Macify (the name up to 1.31) installed: its Program Files folder and its entry in
+// Installed apps. Its task, startup entry and Start menu shortcut are replaced elsewhere.
+static void removeOldInstall(void) {
+  const wchar_t *pf = _wgetenv(L"ProgramW6432");
+  if (!pf) pf = _wgetenv(L"ProgramFiles");
+  if (pf) {
+    wchar_t dir[MAX_PATH];
+    _snwprintf(dir, MAX_PATH, L"%ls\\Macify", pf);
+    if (GetFileAttributesW(dir) != INVALID_FILE_ATTRIBUTES) deleteFolder(dir);
+  }
+  RegDeleteTreeW(HKEY_LOCAL_MACHINE, OLD_UNINSTALL_KEY);
+}
+
 static int installTask(const wchar_t *user, DWORD callerPid) {
   wchar_t exe[MAX_PATH], dir[MAX_PATH], target[MAX_PATH], targetDir[MAX_PATH], stream[MAX_PATH + 20];
   if (!exePath(exe, dir) || !installedPath(target, targetDir)) return 1;
@@ -1693,6 +1729,8 @@ static int installTask(const wchar_t *user, DWORD callerPid) {
     _snwprintf(stream, MAX_PATH + 20, L"%ls:Zone.Identifier", target);
     DeleteFileW(stream);
   }
+  migrateOldData();  // after the old copy has closed
+  removeOldInstall();
   registerUninstallEntry(target, targetDir);
   return configureTask(user);
 }
@@ -1779,7 +1817,7 @@ static bool launchInstalled(void) {
   return true;
 }
 
-// Hands over to another instance of Macify: this one quits once it has been started.
+// Hands over to another instance of Win-Helper: this one quits once it has been started.
 static void switchInstance(bool toTask, const wchar_t *exe) {
   if (gCurveDirty) curveSave();
   if (gMutex) { CloseHandle(gMutex); gMutex = NULL; }  // let the new instance start
@@ -1806,11 +1844,11 @@ static void applyStartup(void) {
         settingsSetBool("runAsAdministrator", false);
         setRunEntry(gRunAtStartup ? exe : NULL);
         trayNotify(L"Run as administrator is off",
-                   L"The admin prompt was declined, so Macify runs without admin rights. Turn it back on in the tray menu.");
+                   L"The admin prompt was declined, so Win-Helper runs without admin rights. Turn it back on in the tray menu.");
         return;
       }
       if (code != 0) {
-        trayNotify(L"Macify setup failed", L"The admin startup task couldn't be set up.");
+        trayNotify(L"Win-Helper setup failed", L"The admin startup task couldn't be set up.");
         return;
       }
     }
@@ -1840,7 +1878,7 @@ static void toggleSetting(bool *value) {
 
 // ---------------------------------------------------------------- app icons
 //
-// Icons in the "appIconsFolder" folder (by default %APPDATA%\Macify\icons) replace app
+// Icons in the "appIconsFolder" folder (by default %APPDATA%\Win-Helper\icons) replace app
 // icons: Plex.ico or Plex.png replaces the icon of Plex.exe. In the app's windows (title
 // bar, taskbar button, Alt+Tab) on the main thread, using the same window notifications as
 // the title bar colors; in its shortcuts (Start menu, taskbar pins, desktop) on a thread of
@@ -2117,7 +2155,8 @@ static bool shortcutUpdate(const wchar_t *lnk, const IconFile *icons, int iconCo
         const wchar_t *curFile = wcsrchr(current, L'\\');
         curFile = curFile ? curFile + 1 : current;
         size_t appLen = wcslen(app) - 4;  // without .exe
-        bool ours = r && ((dir[0] && !_wcsnicmp(current, dir, wcslen(dir))) || wcsstr(current, L"\\Macify\\icon-cache\\") ||
+        bool ours = r && ((dir[0] && !_wcsnicmp(current, dir, wcslen(dir))) || wcsstr(current, L"\\Win-Helper\\icon-cache\\") ||
+                          wcsstr(current, L"\\Macify\\icon-cache\\") ||
                           (!_wcsnicmp(curFile, app, appLen) && curFile[appLen] == L'.'));
         if (!r && gRecordCount < 256) r = &gRecords[gRecordCount++];
         if (r) {
@@ -2359,7 +2398,7 @@ static void titleBarsUpdate(void) {
 // ---------------------------------------------------------------- uninstall
 //
 // From Settings > Apps ("--uninstall"): asks first, then (with admin
-// rights) closes Macify and removes everything it added.
+// rights) closes Win-Helper and removes everything it added.
 
 static void deleteFolder(const wchar_t *dir) {
   wchar_t pattern[MAX_PATH], path[MAX_PATH];
@@ -2378,7 +2417,7 @@ static void deleteFolder(const wchar_t *dir) {
   RemoveDirectoryW(dir);
 }
 
-// Runs with admin rights ("--uninstall-now [pid]"): waits for that copy of Macify to
+// Runs with admin rights ("--uninstall-now [pid]"): waits for that copy of Win-Helper to
 // exit, closes any other, and removes everything.
 static int uninstallNow(DWORD waitPid) {
   HANDLE old = waitPid ? OpenProcess(SYNCHRONIZE, FALSE, waitPid) : NULL;
@@ -2391,12 +2430,13 @@ static int uninstallNow(DWORD waitPid) {
   const wchar_t *appData = _wgetenv(L"APPDATA");
   if (appData) {
     wchar_t path[MAX_PATH];
-    _snwprintf(path, MAX_PATH, L"%ls\\Microsoft\\Windows\\Start Menu\\Programs\\Macify.lnk", appData);
+    _snwprintf(path, MAX_PATH, L"%ls\\Microsoft\\Windows\\Start Menu\\Programs\\Win-Helper.lnk", appData);
     DeleteFileW(path);
-    _snwprintf(path, MAX_PATH, L"%ls\\Macify", appData);  // settings, learned speed curve, icons
+    _snwprintf(path, MAX_PATH, L"%ls\\Win-Helper", appData);  // settings, learned speed curve, icons
     deleteFolder(path);
   }
   RegDeleteTreeW(HKEY_LOCAL_MACHINE, UNINSTALL_KEY);
+  removeOldInstall();  // anything left from when it was called Macify
 
   // The program folder. If this is the installed copy it can't delete its own exe while
   // running (nor while the "--uninstall" copy shows its last message): a hidden command
@@ -2422,18 +2462,18 @@ static int uninstallNow(DWORD waitPid) {
 
 static bool confirmUninstall(void) {
   return MessageBoxW(NULL,
-    L"Uninstall Macify?\n\n"
-    L"This closes Macify and removes it from this PC: the program, its startup task, its "
+    L"Uninstall Win-Helper?\n\n"
+    L"This closes Win-Helper and removes it from this PC: the program, its startup task, its "
     L"Start menu shortcut, your settings, the learned pointer speed and the icons folder. "
     L"Shortcuts get their original icons back.",
-    L"Uninstall Macify", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) == IDYES;
+    L"Uninstall Win-Helper", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) == IDYES;
 }
 
 static void uninstallDone(int code) {
   if (code == 0)
-    MessageBoxW(NULL, L"Macify has been uninstalled.", L"Uninstall Macify", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+    MessageBoxW(NULL, L"Win-Helper has been uninstalled.", L"Uninstall Win-Helper", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
   else if (code != -1)  // -1: the admin prompt was declined
-    MessageBoxW(NULL, L"Macify couldn't be uninstalled.", L"Uninstall Macify", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+    MessageBoxW(NULL, L"Win-Helper couldn't be uninstalled.", L"Uninstall Win-Helper", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
 }
 
 // "--uninstall" (Settings > Apps): ask, then uninstall with admin rights.
@@ -2446,7 +2486,7 @@ static int uninstallInteractive(void) {
 
 // ---------------------------------------------------------------- debug log
 //
-// Records what Macify does (touchpad detection, drags, filtered jumps, learning, remapped
+// Records what Win-Helper does (touchpad detection, drags, filtered jumps, learning, remapped
 // shortcuts and clicks), never what you type: only remapped shortcuts are logged.
 
 #define LOG_MAX_BYTES (16u << 20)
@@ -2506,7 +2546,7 @@ static void logRegString(const char *label, const wchar_t *name) {
 static void logState(void) {
   SYSTEMTIME t;
   GetLocalTime(&t);
-  LOG("Macify %s debug log, started %04d-%02d-%02d %02d:%02d:%02d\n", MACIFY_VERSION_STR,
+  LOG("Win-Helper %s debug log, started %04d-%02d-%02d %02d:%02d:%02d\n", APP_VERSION_STR,
       t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
   logRegString("Windows", L"ProductName");
   logRegString("Windows version", L"DisplayVersion");
@@ -2552,7 +2592,7 @@ static void debugStart(void) {
   gDebugOn = true;
   LeaveCriticalSection(&gLogLock);
   logState();
-  trayNotify(L"Macify debug mode started",
+  trayNotify(L"Win-Helper debug mode started",
              L"Reproduce the problem, then press Esc (or choose \"Finish debug mode\" in this menu) to save the log to your desktop.");
 }
 
@@ -2569,7 +2609,7 @@ static void debugFinish(void) {
   wchar_t *desktop = NULL, path[MAX_PATH], name[64];
   SYSTEMTIME t;
   GetLocalTime(&t);
-  _snwprintf(name, 64, L"Macify debug log %04d-%02d-%02d %02d.%02d.%02d.txt",
+  _snwprintf(name, 64, L"Win-Helper debug log %04d-%02d-%02d %02d.%02d.%02d.txt",
              t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
   bool saved = false;
   if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_Desktop, 0, NULL, &desktop))) {
@@ -2585,7 +2625,7 @@ static void debugFinish(void) {
   wchar_t text[256];
   if (saved) _snwprintf(text, 256, L"Saved to your desktop as \"%ls\".", name);
   else _snwprintf(text, 256, L"The log couldn't be saved to your desktop.");
-  trayNotify(saved ? L"Macify debug log saved" : L"Macify debug log not saved", text);
+  trayNotify(saved ? L"Win-Helper debug log saved" : L"Win-Helper debug log not saved", text);
 }
 
 // ---------------------------------------------------------------- settings file
@@ -2736,7 +2776,7 @@ static bool parseSettings(const char *text, Settings *st, char *err, size_t errL
 
 static bool settingsPath(wchar_t *path) { return dataFile(path, L"settings.yaml"); }
 
-// ---- YAML: the subset Macify needs. Top-level "name: value" lines, and "keyRemaps:"
+// ---- YAML: the subset Win-Helper needs. Top-level "name: value" lines, and "keyRemaps:"
 // followed by indented "keys: keys" lines. # starts a comment (at the start of a line or
 // after a space); values may be "double" or 'single' quoted.
 
@@ -2951,13 +2991,13 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
 // Explanations written above each setting (the file is rewritten only on first run and
 // when converting from an older version; otherwise your own edits and comments stay).
 static const char kHelpTop[] =
-  "# Macify settings. Changes apply as soon as you save this file.\n";
+  "# Win-Helper settings. Changes apply as soon as you save this file.\n";
 static const char kHelpStartup[] =
-  "# Start Macify when you log in: true or false.\n";
+  "# Start Win-Helper when you log in: true or false.\n";
 static const char kHelpAdmin[] =
   "# Run with admin rights, so it also works in admin windows: true or false.\n";
 static const char kHelpUpdates[] =
-  "# When Macify starts, check GitHub for a newer version and offer to install it: true or false.\n";
+  "# When Win-Helper starts, check GitHub for a newer version and offer to install it: true or false.\n";
 static const char kHelpSpeedOld[] =  // threeFingerDragSpeed, removed in 1.27
   "# Multiplies the three-finger drag speed. 1.0 matches the normal pointer, 1.5 is 50% faster.";
 static const char kHelpJump[] =
@@ -3113,7 +3153,7 @@ static void settingsInsertLine(const char *help, const char *line, const char *b
 }
 
 // Takes a removed setting out of the file without touching the rest: its line, the
-// explanation Macify wrote above it (if still there), and one blank line after it.
+// explanation Win-Helper wrote above it (if still there), and one blank line after it.
 static void settingsRemoveLine(const char *name, const char *help) {
   wchar_t path[MAX_PATH];
   if (!settingsPath(path)) return;
@@ -3197,7 +3237,7 @@ static void settingsApply(Settings *st, bool userEdit) {
     wchar_t msg[200];
     _snwprintf(msg, 200, L"%d key remaps active. Jump threshold %g mm%ls. Title bar colors for %d apps.",
                gRemapCount, gJumpMm, gJumpMm <= 0 ? L" (off)" : L"", gTbAppCount);
-    trayNotify(L"Macify settings applied", msg);
+    trayNotify(L"Win-Helper settings applied", msg);
   }
   if (userEdit && startupChanged && gWnd) applyStartup();
 }
@@ -3213,15 +3253,15 @@ static void settingsDefaults(Settings *st) {
 // setting at its default (the learned pointer speed is kept).
 static void settingsReset(void) {
   if (MessageBoxW(NULL,
-        L"Reset all Macify settings to their defaults?\n\n"
+        L"Reset all Win-Helper settings to their defaults?\n\n"
         L"This rewrites settings.yaml, including your key remaps and title bar colors. "
         L"The learned pointer speed is kept.",
-        L"Reset Macify settings", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDYES)
+        L"Reset Win-Helper settings", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDYES)
     return;
   static Settings st;
   settingsDefaults(&st);  // found = 0: everything at its default, and the file rewritten
   settingsApply(&st, true);
-  trayNotify(L"Macify settings reset", L"All settings are back to their defaults.");
+  trayNotify(L"Win-Helper settings reset", L"All settings are back to their defaults.");
 }
 
 static size_t readSmallFile(const wchar_t *path, char *text, size_t size) {
@@ -3266,13 +3306,13 @@ static void settingsLoad(bool userEdit) {
   if (!parseSettingsYaml(text, &st, err, sizeof err)) {
     LOG("settings.yaml not applied: %s\n", err);
     _snwprintf(gSettingsError, 256, L"settings.yaml has a mistake: %hs. Keeping the previous settings.", err);
-    if (gWnd) { trayNotify(L"Macify settings not applied", gSettingsError); gSettingsError[0] = 0; }
+    if (gWnd) { trayNotify(L"Win-Helper settings not applied", gSettingsError); gSettingsError[0] = 0; }
     return;
   }
   settingsApply(&st, userEdit);
 }
 
-// Watches %APPDATA%\Macify so saved changes apply right away.
+// Watches %APPDATA%\Win-Helper so saved changes apply right away.
 static void settingsWatchStart(void) {
   wchar_t path[MAX_PATH];
   if (!settingsPath(path)) return;
@@ -3296,8 +3336,8 @@ static void settingsEdit(void) {
 
 // ---------------------------------------------------------------- updates
 //
-// "Check for updates" asks GitHub for the latest release of adamakesson/macify. If its
-// version is higher and it has a macify.exe attached, that is downloaded and, after you
+// "Check for updates" asks GitHub for the latest release of adamakesson/win-helper. If its
+// version is higher and it has a win-helper.exe attached, that is downloaded and, after you
 // confirm, started with "--update": it waits for this copy to exit, installs itself in
 // Program Files the same way a first install does, and starts.
 
@@ -3319,7 +3359,7 @@ static bool httpGet(const wchar_t *url, bool api, char **out, size_t *outLen, DW
   uc.lpszUrlPath = path;
   uc.dwUrlPathLength = 2048;
   if (!WinHttpCrackUrl(url, 0, 0, &uc)) return false;
-  _snwprintf(agent, 32, L"Macify/%hs", MACIFY_VERSION_STR);  // GitHub requires a User-Agent
+  _snwprintf(agent, 32, L"Win-Helper/%hs", APP_VERSION_STR);  // GitHub requires a User-Agent
 
   bool ok = false;
   char *buf = NULL;
@@ -3414,20 +3454,20 @@ static DWORD WINAPI updateThread(LPVOID silent) {
     if (!jsonValue(&p, "tag_name", res->tag, sizeof res->tag)) {
       res->status = -1;
       snprintf(res->error, sizeof res->error, "unexpected answer from GitHub");
-    } else if (compareVersions(res->tag, MACIFY_VERSION_STR) <= 0) {
+    } else if (compareVersions(res->tag, APP_VERSION_STR) <= 0) {
       res->status = 0;
     } else {
       p = body;
       while (jsonValue(&p, "browser_download_url", candidate, sizeof candidate)) {
         size_t n = strlen(candidate);
-        if (n >= 11 && _stricmp(candidate + n - 11, "/macify.exe") == 0) { strcpy(url, candidate); break; }
+        if (n >= 15 && _stricmp(candidate + n - 15, "/win-helper.exe") == 0) { strcpy(url, candidate); break; }
       }
       if (!*url) {
         res->status = -1;
-        snprintf(res->error, sizeof res->error, "release %s has no macify.exe attached", res->tag);
+        snprintf(res->error, sizeof res->error, "release %s has no win-helper.exe attached", res->tag);
       }
     }
-    LOG("update check: latest %s, running %s\n", res->tag, MACIFY_VERSION_STR);
+    LOG("update check: latest %s, running %s\n", res->tag, APP_VERSION_STR);
     if (*url) {
       wchar_t wurl[1024];
       MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 1024);
@@ -3438,11 +3478,11 @@ static DWORD WINAPI updateThread(LPVOID silent) {
         snprintf(res->error, sizeof res->error, "the download of %s failed", res->tag);
       } else if (exeLen < 20000 || exe[0] != 'M' || exe[1] != 'Z') {  // not a Windows program
         res->status = -1;
-        snprintf(res->error, sizeof res->error, "the download of %s isn't a valid macify.exe", res->tag);
+        snprintf(res->error, sizeof res->error, "the download of %s isn't a valid win-helper.exe", res->tag);
       } else {
         wchar_t tmp[MAX_PATH];
         GetTempPathW(MAX_PATH, tmp);
-        _snwprintf(res->file, MAX_PATH, L"%lsmacify-update-%hs.exe", tmp, res->tag);
+        _snwprintf(res->file, MAX_PATH, L"%lswin-helper-update-%hs.exe", tmp, res->tag);
         FILE *f = _wfopen(res->file, L"wb");
         bool written = f && fwrite(exe, 1, exeLen, f) == exeLen;
         if (f) fclose(f);
@@ -3497,26 +3537,26 @@ static void updateResult(UpdateResult *res) {
     if (res->status == 1) {
       snprintf(gPendingTag, sizeof gPendingTag, "%s", res->tag);
       wcscpy(gPendingFile, res->file);
-      _snwprintf(msg, 256, L"Click here to install it, or choose \"Install Macify %hs\" in the tray menu.",
+      _snwprintf(msg, 256, L"Click here to install it, or choose \"Install Win-Helper %hs\" in the tray menu.",
                  res->tag[0] == 'v' ? res->tag + 1 : res->tag);
       wchar_t title[64];
-      _snwprintf(title, 64, L"Macify %hs is available", res->tag[0] == 'v' ? res->tag + 1 : res->tag);
+      _snwprintf(title, 64, L"Win-Helper %hs is available", res->tag[0] == 'v' ? res->tag + 1 : res->tag);
       trayNotify(title, msg);
     }
     free(res);
     return;
   }
   if (res->status == 0) {
-    _snwprintf(msg, 256, L"You have the latest version, %hs.", MACIFY_VERSION_STR);
-    trayNotify(L"Macify is up to date", msg);
+    _snwprintf(msg, 256, L"You have the latest version, %hs.", APP_VERSION_STR);
+    trayNotify(L"Win-Helper is up to date", msg);
   } else if (res->status == 2) {
-    trayNotify(L"No Macify releases yet", L"There are no published releases on GitHub to update from.");
+    trayNotify(L"No Win-Helper releases yet", L"There are no published releases on GitHub to update from.");
   } else if (res->status < 0) {
     _snwprintf(msg, 256, L"The update check failed: %hs.", res->error);
-    trayNotify(L"Macify update failed", msg);
+    trayNotify(L"Win-Helper update failed", msg);
   } else {
-    _snwprintf(msg, 256, L"Macify %hs is available (you have %hs).\n\nInstall it now?", res->tag, MACIFY_VERSION_STR);
-    if (MessageBoxW(gWnd, msg, L"Macify update", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES) {
+    _snwprintf(msg, 256, L"Win-Helper %hs is available (you have %hs).\n\nInstall it now?", res->tag, APP_VERSION_STR);
+    if (MessageBoxW(gWnd, msg, L"Win-Helper update", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES) {
       startUpdate(res->file);
     } else {
       DeleteFileW(res->file);
@@ -3561,15 +3601,18 @@ static void cleanUpdateDownloads(void) {
   wchar_t tmp[MAX_PATH], pattern[MAX_PATH], path[MAX_PATH], self[MAX_PATH];
   GetModuleFileNameW(NULL, self, MAX_PATH);
   GetTempPathW(MAX_PATH, tmp);
-  _snwprintf(pattern, MAX_PATH, L"%lsmacify-update-*.exe", tmp);
-  WIN32_FIND_DATAW fd;
-  HANDLE h = FindFirstFileW(pattern, &fd);
-  if (h == INVALID_HANDLE_VALUE) return;
-  do {
-    _snwprintf(path, MAX_PATH, L"%ls%ls", tmp, fd.cFileName);
-    if (_wcsicmp(path, self) != 0) DeleteFileW(path);
-  } while (FindNextFileW(h, &fd));
-  FindClose(h);
+  static const wchar_t *const names[2] = { L"win-helper-update-*.exe", L"macify-update-*.exe" };  // and from before the rename
+  for (int i = 0; i < 2; i++) {
+    _snwprintf(pattern, MAX_PATH, L"%ls%ls", tmp, names[i]);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) continue;
+    do {
+      _snwprintf(path, MAX_PATH, L"%ls%ls", tmp, fd.cFileName);
+      if (_wcsicmp(path, self) != 0) DeleteFileW(path);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+  }
 }
 
 // ---------------------------------------------------------------- window plumbing
@@ -3622,14 +3665,22 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(w, msg, wp, lp);
 }
 
-// First run after the rename: move %APPDATA%\three-finger-drag to %APPDATA%\Macify.
+// First run after the rename: move %APPDATA%\three-finger-drag to %APPDATA%\Win-Helper.
+// First run after a rename: move %APPDATA%\Macify (or, from before that,
+// %APPDATA%\three-finger-drag) to %APPDATA%\Win-Helper.
 static void migrateOldData(void) {
   const wchar_t *appData = _wgetenv(L"APPDATA");
   if (!appData) return;
   wchar_t from[MAX_PATH], to[MAX_PATH];
-  _snwprintf(from, MAX_PATH, L"%ls\\" OLD_NAME, appData);
-  _snwprintf(to, MAX_PATH, L"%ls\\Macify", appData);
-  if (GetFileAttributesW(to) == INVALID_FILE_ATTRIBUTES) MoveFileW(from, to);
+  _snwprintf(to, MAX_PATH, L"%ls\\Win-Helper", appData);
+  if (GetFileAttributesW(to) != INVALID_FILE_ATTRIBUTES) return;
+  static const wchar_t *const old[2] = { OLD_NAME2, OLD_NAME };
+  for (int i = 0; i < 2; i++) {
+    _snwprintf(from, MAX_PATH, L"%ls\\%ls", appData, old[i]);
+    if (GetFileAttributesW(from) == INVALID_FILE_ATTRIBUTES) continue;
+    for (int tries = 0; tries < 20 && !MoveFileW(from, to); tries++) Sleep(250);  // a closing copy may hold it
+    return;
+  }
 }
 
 static int run(void) {
@@ -3651,12 +3702,18 @@ static int run(void) {
   if (old || GetLastError() == ERROR_ACCESS_DENIED) {
     if (old) CloseHandle(old);
     MessageBoxW(NULL, L"The old three-finger-drag app is still running.\n\n"
-                      L"Quit it from its tray icon (three dots), then start Macify again.",
-                L"Macify", MB_OK | MB_ICONINFORMATION);
+                      L"Quit it from its tray icon (three dots), then start Win-Helper again.",
+                L"Win-Helper", MB_OK | MB_ICONINFORMATION);
     return 0;
   }
+  // Macify (the name up to 1.31) still running would fight over the same input: close it.
+  HWND oldWnd = FindWindowW(L"MacifyWindow", NULL);
+  if (oldWnd) {
+    PostMessageW(oldWnd, RegisterWindowMessageW(L"MacifyQuit"), 0, 0);
+    for (int i = 0; i < 50 && FindWindowW(L"MacifyWindow", NULL); i++) Sleep(100);
+  }
   migrateOldData();
-  gQuitMsg = RegisterWindowMessageW(L"MacifyQuit");
+  gQuitMsg = RegisterWindowMessageW(L"Win-HelperQuit");
   settingsLoad(false);
   wchar_t oldMarker[MAX_PATH];  // replaced by task.txt
   if (dataFile(oldMarker, L"autostart.txt")) DeleteFileW(oldMarker);
@@ -3674,14 +3731,14 @@ static int run(void) {
       gRunAsAdmin = false;
       settingsSetBool("runAsAdministrator", false);
     } else {
-      MessageBoxW(NULL, L"Macify couldn't be installed in Program Files.\n\n"
+      MessageBoxW(NULL, L"Win-Helper couldn't be installed in Program Files.\n\n"
                         L"If it is running, quit it from its tray icon, then run this again.",
-                  L"Macify", MB_OK | MB_ICONWARNING);
+                  L"Win-Helper", MB_OK | MB_ICONWARNING);
       return 0;
     }
   }
 
-  HANDLE mutex = CreateMutexW(NULL, TRUE, L"Local\\Macify");
+  HANDLE mutex = CreateMutexW(NULL, TRUE, L"Local\\Win-Helper");
   gMutex = mutex;
   DWORD err = GetLastError();
   // ACCESS_DENIED: an elevated instance already holds it.
@@ -3708,10 +3765,10 @@ static int run(void) {
   WNDCLASSW wc = { 0 };
   wc.lpfnWndProc = wndProc;
   wc.hInstance = inst;
-  wc.lpszClassName = L"MacifyWindow";
+  wc.lpszClassName = L"Win-HelperWindow";
   if (!RegisterClassW(&wc)) return 1;
   // Hidden top-level window (never shown): receives touchpad input, tray and Explorer messages.
-  gWnd = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"Macify", WS_POPUP,
+  gWnd = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"Win-Helper", WS_POPUP,
                          0, 0, 0, 0, NULL, NULL, inst, NULL);
   if (!gWnd) return 1;
 
@@ -3741,19 +3798,19 @@ static int run(void) {
   gIcon = makeIcon();
   trayAdd();
   cleanUpdateDownloads();
-  if (gSettingsError[0]) { trayNotify(L"Macify settings", gSettingsError); gSettingsError[0] = 0; }
+  if (gSettingsError[0]) { trayNotify(L"Win-Helper settings", gSettingsError); gSettingsError[0] = 0; }
   applyStartup();
   if (gCheckUpdates) SetTimer(gWnd, TIMER_UPDATE_CHECK, UPDATE_CHECK_DELAY_MS, NULL);
   if (takeFlag(L"just-updated")) {
     wchar_t msg[96];
-    _snwprintf(msg, 96, L"You're now running Macify %hs.", MACIFY_VERSION_STR);
-    trayNotify(L"Macify updated", msg);
+    _snwprintf(msg, 96, L"You're now running Win-Helper %hs.", APP_VERSION_STR);
+    trayNotify(L"Win-Helper updated", msg);
   }
   if (takeFlag(L"update-failed"))
-    trayNotify(L"Macify update failed", L"The new version couldn't be installed in Program Files, so the previous one is still running.");
+    trayNotify(L"Win-Helper update failed", L"The new version couldn't be installed in Program Files, so the previous one is still running.");
   if (justInstalled()) {
     markJustInstalled(false);
-    trayNotify(L"Macify is installed and running",
+    trayNotify(L"Win-Helper is installed and running",
                L"It starts with Windows from now on. Its menu is behind this icon in the system tray.");
   }
 
@@ -3765,7 +3822,7 @@ static int run(void) {
     if (gSettingsWatch != INVALID_HANDLE_VALUE) { settingsAt = handles; watch[handles++] = gSettingsWatch; }
     if (gIconWatch != INVALID_HANDLE_VALUE) { iconsAt = handles; watch[handles++] = gIconWatch; }
     DWORD r = MsgWaitForMultipleObjects(handles, watch, FALSE, INFINITE, QS_ALLINPUT);
-    if (settingsAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)settingsAt) {  // something in %APPDATA%\Macify changed:
+    if (settingsAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)settingsAt) {  // something in %APPDATA%\Win-Helper changed:
       SetTimer(gWnd, TIMER_SETTINGS, 150, NULL);  // look once the editor has finished writing
       FindNextChangeNotification(gSettingsWatch);
       continue;

@@ -6,8 +6,8 @@
 3 ICON "tray-light.ico"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION MACIFY_VERSION_NUM
-PRODUCTVERSION MACIFY_VERSION_NUM
+FILEVERSION APP_VERSION_NUM
+PRODUCTVERSION APP_VERSION_NUM
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -15,11 +15,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "Macify"
-      VALUE "ProductName", "Macify"
-      VALUE "FileVersion", MACIFY_VERSION_STR
-      VALUE "ProductVersion", MACIFY_VERSION_STR
-      VALUE "OriginalFilename", "macify.exe"
+      VALUE "FileDescription", "Win-Helper"
+      VALUE "ProductName", "Win-Helper"
+      VALUE "FileVersion", APP_VERSION_STR
+      VALUE "ProductVersion", APP_VERSION_STR
+      VALUE "OriginalFilename", "win-helper.exe"
     END
   END
   BLOCK "VarFileInfo"

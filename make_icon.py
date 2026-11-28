@@ -1,4 +1,4 @@
-# Generates Macify's icons:
+# Generates Win-Helper's icons:
 #   app.ico         exe / Start menu: white keyboard and mouse on a blue tile
 #   tray-dark.ico   tray, for a dark taskbar (white glyph)
 #   tray-light.ico  tray, for a light taskbar (black glyph)

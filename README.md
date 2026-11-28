@@ -1,4 +1,4 @@
-# Macify
+# Win-Helper
 
 > [!WARNING]
 > **This app was written with AI (Claude) for my own private use.**
@@ -7,7 +7,7 @@
 > built for one specific laptop setup (a Precision Touchpad and a Swedish keyboard
 > layout) and may not work, or may behave unexpectedly, on yours.
 >
-> Macify runs with administrator rights and intercepts your keyboard, mouse and
+> Win-Helper runs with administrator rights and intercepts your keyboard, mouse and
 > touchpad input. **Read the code before you run it**, and use it entirely at your own
 > risk.
 
@@ -28,9 +28,9 @@ Small Windows background app that makes a Windows laptop behave more like a Mac:
 ## Three-finger drag
 
 - The cursor follows **whichever finger moves the most**, like ThreeFingerDragOnWindows.
-- **Pointer speed matches Windows exactly.** While you use one finger normally, Macify
+- **Pointer speed matches Windows exactly.** While you use one finger normally, Win-Helper
   compares your finger's movement with how far Windows moves the cursor and learns
-  Windows' speed curve from that. The curve is saved in `%APPDATA%\Macify\speed-curve.txt`
+  Windows' speed curve from that. The curve is saved in `%APPDATA%\Win-Helper\speed-curve.txt`
   and relearned automatically if you change the touchpad or mouse pointer settings.
 - **Lift and re-place** your fingers within 450 ms to continue a drag. Moving the cursor in
   that time drops immediately, where the drag ended.
@@ -41,9 +41,9 @@ Small Windows background app that makes a Windows laptop behave more like a Mac:
   fast; see `threeFingerDragJumpThreshold` in [Settings](#settings)). None of this limits
   how fast you can drag.
 
-**Credit:** Macify's three-finger drag is inspired by
+**Credit:** Win-Helper's three-finger drag is inspired by
 [ThreeFingerDragOnWindows](https://github.com/ClementGre/ThreeFingerDragOnWindows) by
-Clément Grennerat, which I used before writing this. Macify is a separate implementation
+Clément Grennerat, which I used before writing this. Win-Helper is a separate implementation
 and contains none of its code.
 
 ## Windows key = Ctrl key
@@ -106,7 +106,7 @@ Ctrl or Alt held is a right-button drag. This is always on.
 ## Title bar colors
 
 Some apps keep a light title bar even when Windows is in dark mode. List them under
-`titleBarColors` in the [settings file](#settings), each with a color, and Macify gives
+`titleBarColors` in the [settings file](#settings), each with a color, and Win-Helper gives
 their windows a title bar in that color, the way Mica For Everyone does:
 
 ```yaml
@@ -124,9 +124,9 @@ titleBarColors:
 
 ## App icons
 
-Put an icon named after an app's program file in Macify's icons folder and it replaces that
+Put an icon named after an app's program file in Win-Helper's icons folder and it replaces that
 app's icon: `Plex.ico` or `Plex.png` replaces the icon of `Plex.exe`. The folder is
-`%APPDATA%\Macify\icons`, or any folder you set as `appIconsFolder` in the
+`%APPDATA%\Win-Helper\icons`, or any folder you set as `appIconsFolder` in the
 [settings file](#settings).
 
 - The new icon shows in the app's **windows** (title bar, taskbar button, Alt+Tab) and its
@@ -134,9 +134,9 @@ app's icon: `Plex.ico` or `Plex.png` replaces the icon of `Plex.exe`. The folder
 - Program file names are shown in Task Manager → Details. Upper or lower case doesn't
   matter.
 - Adding, changing or removing an icon applies at once. Removing one gives the app its own
-  icon back, in its shortcuts too: Macify remembers their original icons
+  icon back, in its shortcuts too: Win-Helper remembers their original icons
   (`shortcut-icons.txt`), and puts them back when uninstalled.
-- When an app update puts its original shortcut back, Macify changes it again. When an
+- When an app update puts its original shortcut back, Win-Helper changes it again. When an
   app sets its own icon again while running, its window gets the new icon back the next
   time you switch to it.
 - Apps started through `Update.exe` (Discord, for example) are recognized by the app they
@@ -149,20 +149,20 @@ app's icon: `Plex.ico` or `Plex.png` replaces the icon of `Plex.exe`. The folder
 
 1. In **Settings → Bluetooth & devices → Touchpad**, set three-finger swipes and taps to
    **Nothing**, and turn off **Tap twice and drag to multi-select**.
-2. Run `macify.exe` from wherever you downloaded it and accept the UAC prompt. Macify
-   copies itself to `C:\Program Files\Macify` (where only admins can replace it, which
+2. Run `win-helper.exe` from wherever you downloaded it and accept the UAC prompt. Win-Helper
+   copies itself to `C:\Program Files\Win-Helper` (where only admins can replace it, which
    matters since it can run with admin rights), sets itself up to start at login with admin
-   rights (see [Settings](#settings)), adds a **Macify** Start menu shortcut, and starts.
+   rights (see [Settings](#settings)), adds a **Win-Helper** Start menu shortcut, and starts.
    A notification confirms it's running.
 
-If you decline the UAC prompt, Macify runs from where it is, without admin rights, and
+If you decline the UAC prompt, Win-Helper runs from where it is, without admin rights, and
 doesn't ask again; tray icon → **Run as administrator** installs it later.
 
 Built for Windows 10/11 with a Precision Touchpad.
 
 ## Settings
 
-Tray icon → **Edit settings** opens `%APPDATA%\Macify\settings.yaml`. Changes apply as
+Tray icon → **Edit settings** opens `%APPDATA%\Win-Helper\settings.yaml`. Changes apply as
 soon as you save; a notification confirms them, or says what's wrong with the file. The
 startup and update options can also be switched from the tray menu, which updates the file.
 **Reset settings…** puts every setting back to its default, after asking (the learned
@@ -185,18 +185,18 @@ The file starts with a comment explaining every setting. (Versions up to 1.8 use
 
 | Setting | Meaning |
 |---|---|
-| `runAtStartup` | Start Macify when you log in |
-| `runAsAdministrator` | Run with admin rights, so it also works in admin windows. Uses a scheduled task (`Macify`), so there's no prompt at login or when starting it from the Start menu. Turning it on asks for admin rights once |
-| `checkForUpdatesOnStart` | Shortly after Macify starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Macify …** in the tray menu. Silent when there's nothing new |
+| `runAtStartup` | Start Win-Helper when you log in |
+| `runAsAdministrator` | Run with admin rights, so it also works in admin windows. Uses a scheduled task (`Win-Helper`), so there's no prompt at login or when starting it from the Start menu. Turning it on asks for admin rights once |
+| `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
 | `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
 | `titleBarColors` | Apps whose title bar gets a color, see [Title bar colors](#title-bar-colors). `{}` (the default) means none |
-| `appIconsFolder` | Folder with replacement app icons, see [App icons](#app-icons). `""` (the default) means `%APPDATA%\Macify\icons`. Environment variables like `%USERPROFILE%` work |
+| `appIconsFolder` | Folder with replacement app icons, see [App icons](#app-icons). `""` (the default) means `%APPDATA%\Win-Helper\icons`. Environment variables like `%USERPROFILE%` work |
 | `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
 
 ## Debug mode
 
 Tray icon → **Start debug mode**, reproduce the problem, then press **Esc** (or choose
-**Finish debug mode**): a `Macify debug log <date>.txt` appears on the desktop. While debug
+**Finish debug mode**): a `Win-Helper debug log <date>.txt` appears on the desktop. While debug
 mode is on, Esc only finishes it and isn't passed on to apps. It starts with the app's state
 (Windows version, touchpad details, learned speed curve) followed by events: drags,
 filtered touchpad artefacts, cursor lag, learning, and remapped shortcuts and clicks.
@@ -204,30 +204,36 @@ It never records what you type. Logging costs nothing while off.
 
 ## Updating
 
-With `checkForUpdatesOnStart` on (the default), Macify looks for updates shortly after it
+With `checkForUpdatesOnStart` on (the default), Win-Helper looks for updates shortly after it
 starts and offers a new version in a notification. Or check yourself any time: tray icon →
-**Check for updates**. If a newer release is published here, Macify downloads
+**Check for updates**. If a newer release is published here, Win-Helper downloads
 it and asks before installing: the update closes the running copy, replaces the one in
 Program Files, keeps your settings and learned pointer speed, and starts. (Running a newer
-`macify.exe` by hand does the same, after a UAC prompt.)
+`win-helper.exe` by hand does the same, after a UAC prompt.)
+
+Win-Helper was called **Macify** up to version 1.31. Updating from Macify moves everything
+over: settings, learned pointer speed, icons and shortcut records go from
+`%APPDATA%\Macify` to `%APPDATA%\Win-Helper`, and Macify's program folder, startup task,
+Start menu shortcut and Installed apps entry are replaced by Win-Helper's. Releases also
+include the program as `macify.exe`, which is the name Macify looks for when updating.
 
 ### Publishing a release
 
 Bump the version in [`version.h`](version.h) and push to `main`. A GitHub Actions
-workflow ([`release.yml`](.github/workflows/release.yml)) then builds `macify.exe` from
+workflow ([`release.yml`](.github/workflows/release.yml)) then builds `win-helper.exe` from
 the source and publishes it as release `v<version>`, with the commits since the previous
 release as release notes. Installed copies pick it up with **Check for updates**.
 
 ## Uninstall
 
-**Settings → Apps → Installed apps → Macify → Uninstall**, like any other app. After a
-confirmation and a UAC prompt, Macify closes and removes everything it added: the program
-in `C:\Program Files\Macify`, the `Macify` scheduled task, the startup entry, the Start
-menu shortcut, and everything in `%APPDATA%\Macify` (your settings, the learned pointer
+**Settings → Apps → Installed apps → Win-Helper → Uninstall**, like any other app. After a
+confirmation and a UAC prompt, Win-Helper closes and removes everything it added: the program
+in `C:\Program Files\Win-Helper`, the `Win-Helper` scheduled task, the startup entry, the Start
+menu shortcut, and everything in `%APPDATA%\Win-Helper` (your settings, the learned pointer
 speed and the icons folder). Shortcuts whose icons it changed get their original icons
 back.
 
-(Running `"C:\Program Files\Macify\macify.exe" --uninstall` does the same. Copies
+(Running `"C:\Program Files\Win-Helper\win-helper.exe" --uninstall` does the same. Copies
 installed before 1.18 show up in Installed apps once they've updated to 1.18.)
 
 ## Building
@@ -238,7 +244,7 @@ Cross-compiled from Linux with MinGW-w64 (`gcc-mingw-w64-x86-64`):
 sh build.sh
 ```
 
-This produces `macify.exe`.
+This produces `win-helper.exe`.
 
 The icons are generated by `make_icon.py` (needs Pillow); the generated `.ico` files are
 committed so building doesn't need Python.
