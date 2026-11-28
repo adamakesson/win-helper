@@ -56,7 +56,5 @@ jobs:
             echo
             echo 'New install: download `win-helper.exe`, run it and accept the UAC prompt. It installs itself in `C:\Program Files\Win-Helper` and starts with Windows. Before the first drag, set three-finger swipes and taps to **Nothing** and turn off **Tap twice and drag to multi-select** in Settings → Bluetooth & devices → Touchpad.'
           } > notes.md
-          # Copies installed before the rename (Macify, up to 1.31) look for macify.exe.
-          cp win-helper.exe macify.exe
-          gh release create "v$VERSION" win-helper.exe macify.exe \
+          gh release create "v$VERSION" win-helper.exe \
             --title "Win-Helper $VERSION" --notes-file notes.md --target "$GITHUB_SHA"

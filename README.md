@@ -11,21 +11,20 @@
 > touchpad input. **Read the code before you run it**, and use it entirely at your own
 > risk.
 
-Small Windows background app that makes a Windows laptop behave more like a Mac:
+Small Windows background app with a set of tweaks for a Windows laptop:
 
-- **Three-finger drag** on Precision Touchpads, like macOS: put three fingers down and move
-  to drag windows or select text, as if holding the left button.
-- **The Windows key acts as Ctrl**, in the place of a Mac's Cmd key (see
-  [Windows key = Ctrl key](#windows-key--ctrl-key)).
-- **Key remaps**: Mac-style shortcuts, which you can change in the settings file (see
-  [Key remaps](#key-remaps)).
+- **Three-finger drag** on Precision Touchpads: put three fingers down and move to drag
+  windows or select text, as if holding the left button.
+- **The Windows key acts as Ctrl** (see [Windows key = Ctrl key](#windows-key--ctrl-key)).
+- **Key remaps**: shortcuts that send other keys, which you can change in the settings file
+  (see [Key remaps](#key-remaps)).
 - **Ctrl+click and Alt+click** give a plain right-click, and a three-finger drag started
   with Ctrl or Alt held is a right-button drag.
 - **Title bar colors** for apps that don't follow Windows' dark mode (see
   [Title bar colors](#title-bar-colors)).
 - **App icons**: replace any app's icon with your own (see [App icons](#app-icons)).
-- **Keyboard backlight off during fullscreen videos** on ASUS laptops (see
-  [Keyboard backlight and videos](#keyboard-backlight-and-videos)).
+- **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
+  (see [Keyboard backlight](#keyboard-backlight)).
 - **Steam and G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on
   (when plugged in) and games run in turbo (see [Steam and G-Helper](#steam-and-g-helper)).
 
@@ -52,8 +51,8 @@ and contains none of its code.
 
 ## Windows key = Ctrl key
 
-- The **left Windows key acts as Ctrl**, sitting where a Mac's Cmd key is: Win+C copies,
-  Win+W closes a tab, Win+click opens a link in a new tab, and so on.
+- The **left Windows key acts as Ctrl**, next to the space bar: Win+C copies, Win+W closes
+  a tab, Win+click opens a link in a new tab, and so on.
 - Since that takes the Windows key's own role, **left Alt+W acts as the Windows key**,
   held for as long as W is held: alone it opens Start, and with other keys it makes
   Windows-key shortcuts (Alt+W+E opens File Explorer, Alt+W+Shift+S takes a screenshot).
@@ -103,8 +102,8 @@ keyRemaps:
 
 ## Ctrl+click and Alt+click
 
-Holding the **physical Ctrl key** or **Alt** while clicking gives apps a plain right-click,
-like Control+click on a Mac (Win+click stays Ctrl+click). A three-finger drag started with
+Holding the **physical Ctrl key** or **Alt** while clicking gives apps a plain right-click
+(Win+click stays Ctrl+click). A three-finger drag started with
 Ctrl or Alt held is a right-button drag. This is always on.
 
 ## Title bar colors
@@ -187,10 +186,15 @@ steamGameModes:
 - Starting a game without opening Steam's window (from a desktop shortcut, say) still
   switches the performance mode, but can't turn the GPU on in time for that launch.
 
-## Keyboard backlight and videos
+## Keyboard backlight
 
-On ASUS laptops (TUF and ROG), the keyboard backlight turns off while a video plays in
-fullscreen, and comes back when you pause, leave fullscreen or switch to another window.
+On ASUS laptops (TUF and ROG), the keyboard backlight turns off when you don't need it, and
+comes back at the brightness G-Helper has saved for plugged in or battery.
+
+### Fullscreen videos
+
+The backlight is off while a video plays in fullscreen, and comes back when you pause,
+leave fullscreen or switch to another window.
 
 - It works in any app that shows up in the Windows media controls (the popup with play and
   pause you get with the volume keys): Plex, YouTube in Chrome or Edge, Firefox, VLC, and
@@ -198,11 +202,22 @@ fullscreen, and comes back when you pause, leave fullscreen or switch to another
   game with music playing in the background doesn't count.
 - In a browser, Windows only knows that the browser is playing, not which tab: a browser in
   F11 fullscreen with music in another tab counts as a video.
-- The backlight comes back at the brightness G-Helper has saved for plugged in or battery.
 - The backlight is set the way G-Helper does it: through ASUS's system driver on TUF
   models, and through the keyboard's lighting controller on ROG models. Only the
   brightness changes, not colours or effects.
 - `turnKeyboardBacklightOffOnFullscreenVideoPlayback: false` turns it off.
+
+### Gamepad games
+
+The backlight is off while a Steam game's window is in front and a gamepad is connected,
+and comes back when you switch to another window, the game ends or the gamepad
+disconnects (or turns off).
+
+- Any game controller counts: Xbox, PlayStation and other USB or Bluetooth controllers.
+  Win-Helper only notices them being connected; it never reads their input.
+- A window counts as the game's when its program is in the game's folder in your Steam
+  library.
+- `turnKeyboardBacklightOffForGamepadGames: false` turns it off.
 
 ## Setup
 
@@ -237,13 +252,13 @@ appIconsFolder: ""
 steamChangesGHelperModes: true
 steamGameModes: {}
 turnKeyboardBacklightOffOnFullscreenVideoPlayback: true
+turnKeyboardBacklightOffForGamepadGames: true
 keyRemaps:
   Ctrl+D: Delete
   # ... the other key remaps
 ```
 
-The file starts with a comment explaining every setting. (Versions up to 1.8 used
-`settings.json`; it's converted to `settings.yaml` automatically, keeping its values.)
+The file has a comment above every setting explaining it.
 
 | Setting | Meaning |
 |---|---|
@@ -254,7 +269,8 @@ The file starts with a comment explaining every setting. (Versions up to 1.8 use
 | `titleBarColors` | Apps whose title bar gets a color, see [Title bar colors](#title-bar-colors). `{}` (the default) means none |
 | `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (when plugged in) and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
-| `turnKeyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Keyboard backlight and videos](#keyboard-backlight-and-videos). `true` by default |
+| `turnKeyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
+| `turnKeyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
 | `appIconsFolder` | Folder with replacement app icons, see [App icons](#app-icons). `""` (the default) means `%APPDATA%\Win-Helper\icons`. Environment variables like `%USERPROFILE%` work |
 | `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
 
@@ -265,7 +281,7 @@ Tray icon → **Start debug mode**, reproduce the problem, then press **Esc** (o
 mode is on, Esc only finishes it and isn't passed on to apps. It starts with the app's state
 (Windows version, touchpad details, learned speed curve) followed by events: drags,
 filtered touchpad artefacts, cursor lag, learning, remapped shortcuts and clicks, and
-Steam windows, games and G-Helper mode switches.
+Steam windows, games, gamepads, G-Helper mode switches and the keyboard backlight.
 It never records what you type. Logging costs nothing while off.
 
 ## Updating
@@ -276,12 +292,6 @@ starts and offers a new version in a notification. Or check yourself any time: t
 it and asks before installing: the update closes the running copy, replaces the one in
 Program Files, keeps your settings and learned pointer speed, and starts. (Running a newer
 `win-helper.exe` by hand does the same, after a UAC prompt.)
-
-Win-Helper was called **Macify** up to version 1.31. Updating from Macify moves everything
-over: settings, learned pointer speed, icons and shortcut records go from
-`%APPDATA%\Macify` to `%APPDATA%\Win-Helper`, and Macify's program folder, startup task,
-Start menu shortcut and Installed apps entry are replaced by Win-Helper's. Releases also
-include the program as `macify.exe`, which is the name Macify looks for when updating.
 
 ### Publishing a release
 

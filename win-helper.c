@@ -1,4 +1,4 @@
-// Win-Helper: Mac-style three finger drag, keyboard shortcuts and Ctrl/Alt-click for Windows.
+// Win-Helper: three-finger drag, keyboard shortcuts, Ctrl/Alt-click and other tweaks for Windows.
 //
 // No settings UI: all preferences are the constants below; edit and rebuild.
 // A tray icon (three dots) has a Quit item.
@@ -41,9 +41,6 @@
 //   Physical Ctrl or Alt + click = plain right-click, and a
 //   three-finger drag started with Ctrl or Alt held is a right-button drag.
 //
-// Earlier versions were called three-finger-drag: their settings, startup task and
-// Start menu shortcut are taken over automatically.
-//
 // Settings file: %APPDATA%\Win-Helper\settings.yaml (tray menu > Edit settings), created
 // with the defaults, picked up as soon as it is saved:
 //   "runAtStartup": true                start Win-Helper when you log in
@@ -79,6 +76,7 @@
 #include <hidpi.h>
 #include <hidsdi.h>
 #include <setupapi.h>
+#include <dbt.h>
 #include <winstring.h>
 #include <propsys.h>
 #include <dwmapi.h>
@@ -134,12 +132,10 @@
 #define TIMER_STEAM_ECO 7
 #define TIMER_STEAM_WINDOWS 8
 #define TIMER_BACKLIGHT 9
+#define TIMER_GAMEPADS 10
 #define TIMER_UPDATE_CHECK 5
 #define UPDATE_CHECK_DELAY_MS 30000  // after starting: give the network time to come up after login
 #define TASK_NAME L"Win-Helper"
-#define OLD_NAME L"three-finger-drag"  // first name: data folder, task, mutex
-#define OLD_NAME2 L"Macify"            // second name (up to 1.31): the same, plus its window,
-                                       // Program Files folder, shortcut and uninstall entry
 #define ID_QUIT 100
 #define WM_HOOK_LIFT (WM_APP + 3)
 #define INPUT_MAGIC 0x54464421  // dwExtraInfo on everything we inject, so our hooks ignore it
@@ -152,7 +148,6 @@
 #define ID_AUTOUPDATE 107
 #define ID_RESET 108
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Win-Helper"
-#define OLD_UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Macify"
 #define WM_UPDATE_RESULT (WM_APP + 5)
 #define WM_DEBUG_ESCAPE (WM_APP + 6)
 #define WM_APPBAR_NOTIFY (WM_APP + 8)  // Explorer: a fullscreen app opened or closed
@@ -184,6 +179,7 @@ static void settingsWrite(void);
 static void settingsSetBool(const char *name, bool value);
 static void quit(void);
 static void videoEvaluate(void);
+static void gamepadBacklightEvaluate(void);
 static void videoQuit(void);
 static void updateCheck(bool silent);
 static void updateInstallPending(void);
@@ -793,7 +789,7 @@ static void processFrame(const Contact *all, int n, int scanTime) {
         if (hypot(gArmX, gArmY) >= START_THRESHOLD_MM) {
           syncCursor();
           gDragSpeed = 0;
-          // Ctrl or Alt held as the drag starts: right-button drag, Mac style (the app
+          // Ctrl or Alt held as the drag starts: right-button drag (the app
           // sees a plain right-button drag, without the modifier).
           gDragRight = gPhysCtrl || gPhysAlt;
           if (gDragRight && gHookWnd) SendMessageW(gHookWnd, WM_HOOK_LIFT, 0, 0);
@@ -1250,7 +1246,7 @@ static LRESULT CALLBACK remapMouseHook(int code, WPARAM wp, LPARAM lp) {
   const MSLLHOOKSTRUCT *m = (const MSLLHOOKSTRUCT *)lp;
   if (m->dwExtraInfo == INPUT_MAGIC || wp == WM_MOUSEMOVE) return CallNextHookEx(NULL, code, wp, lp);
 
-  if (wp == WM_LBUTTONDOWN && (gPhysCtrl || gPhysAlt)) {  // Mac style: plain right-click
+  if (wp == WM_LBUTTONDOWN && (gPhysCtrl || gPhysAlt)) {  // plain right-click
     liftForRightClick();
     sendMouse(MOUSEEVENTF_RIGHTDOWN, 0);
     gClickRemapped = true;
@@ -1430,11 +1426,6 @@ static void ensureStartMenuShortcut(void) {
   const wchar_t *appData = _wgetenv(L"APPDATA");
   if (!appData) return;
   _snwprintf(lnk, MAX_PATH, L"%ls\\Microsoft\\Windows\\Start Menu\\Programs\\Win-Helper.lnk", appData);
-  wchar_t oldLnk[MAX_PATH];  // shortcut from before the rename
-  _snwprintf(oldLnk, MAX_PATH, L"%ls\\Microsoft\\Windows\\Start Menu\\Programs\\Three-finger drag.lnk", appData);
-  DeleteFileW(oldLnk);
-  _snwprintf(oldLnk, MAX_PATH, L"%ls\\Microsoft\\Windows\\Start Menu\\Programs\\Macify.lnk", appData);
-  DeleteFileW(oldLnk);
   wcscpy(dir, exe);
   wchar_t *slash = wcsrchr(dir, L'\\');
   if (slash) *slash = 0;
@@ -1450,7 +1441,7 @@ static void ensureStartMenuShortcut(void) {
       if (_wcsicmp(current, exe) != 0) {  // missing, or the exe has moved
         IShellLinkW_SetPath(link, exe);
         IShellLinkW_SetWorkingDirectory(link, dir);
-        IShellLinkW_SetDescription(link, L"Mac-style three finger drag, keyboard shortcuts and Ctrl-click");
+        IShellLinkW_SetDescription(link, L"Three-finger drag, keyboard shortcuts and other tweaks");
         IShellLinkW_SetIconLocation(link, exe, 0);
         IPersistFile_Save(file, lnk, TRUE);
       }
@@ -1553,7 +1544,6 @@ static void setInstallDeclined(bool declined) {
 // Starting at login without admin rights: the usual per-user "Run" registry entry.
 static void setRunEntry(const wchar_t *exe) {
   const wchar_t *key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-  RegDeleteKeyValueW(HKEY_CURRENT_USER, key, OLD_NAME2);  // from before the rename
   if (!exe) { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, L"Win-Helper"); return; }
   wchar_t cmd[MAX_PATH + 4];
   _snwprintf(cmd, MAX_PATH + 4, L"\"%ls\"", exe);
@@ -1587,33 +1577,23 @@ static bool isInstalledCopy(void) {
 
 // Closes running copies of Win-Helper except the one that asked for the install (skipPid).
 // They may be elevated: their windows let this message through.
-// Also finds Macify (the name up to 1.31): old is set for those.
-static HWND otherInstance(DWORD skipPid, bool *old) {
-  static const wchar_t *const classes[2] = { L"Win-HelperWindow", L"MacifyWindow" };
-  for (int c = 0; c < 2; c++)
-    for (HWND w = NULL; (w = FindWindowExW(NULL, w, classes[c], NULL)) != NULL;) {
-      DWORD pid = 0;
-      GetWindowThreadProcessId(w, &pid);
-      if (pid == skipPid) continue;
-      if (old) *old = c == 1;
-      return w;
-    }
+static HWND otherInstance(DWORD skipPid) {
+  for (HWND w = NULL; (w = FindWindowExW(NULL, w, L"Win-HelperWindow", NULL)) != NULL;) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid != skipPid) return w;
+  }
   return NULL;
 }
 
 static bool stopRunningInstance(DWORD skipPid) {
-  bool old = false;
-  HWND w = otherInstance(skipPid, &old);
+  HWND w = otherInstance(skipPid);
   if (!w) return true;
   if (!gQuitMsg) gQuitMsg = RegisterWindowMessageW(L"Win-HelperQuit");
-  PostMessageW(w, old ? RegisterWindowMessageW(L"MacifyQuit") : gQuitMsg, 0, 0);
-  if (old) {  // and any other copy
-    for (int i = 0; i < 50 && otherInstance(skipPid, NULL) == w; i++) Sleep(100);
-    return stopRunningInstance(skipPid);
-  }
+  PostMessageW(w, gQuitMsg, 0, 0);
   for (int i = 0; i < 50; i++) {
     Sleep(100);
-    if (!otherInstance(skipPid, NULL)) return true;
+    if (!otherInstance(skipPid)) return true;
   }
   return false;
 }
@@ -1621,8 +1601,6 @@ static bool stopRunningInstance(DWORD skipPid) {
 static bool taskExists(void) { return runHidden(L"/query /tn " TASK_NAME) == 0; }
 
 static int deleteTask(void) {
-  runHidden(L"/delete /tn " OLD_NAME L" /f");  // startup tasks from before the renames
-  runHidden(L"/delete /tn " OLD_NAME2 L" /f");
   if (!taskExists()) return 0;
   return runHidden(L"/delete /tn " TASK_NAME L" /f") == 0 ? 0 : 1;
 }
@@ -1671,10 +1649,6 @@ static int registerTask(const wchar_t *exe, const wchar_t *dir, bool startup, co
   _snwprintf(args, MAX_PATH + 64, L"/create /tn " TASK_NAME L" /xml \"%ls\" /f", file);
   DWORD code = runHidden(args);
   DeleteFileW(file);
-  if (code == 0) {  // startup tasks from before the renames
-    runHidden(L"/delete /tn " OLD_NAME L" /f");
-    runHidden(L"/delete /tn " OLD_NAME2 L" /f");
-  }
   return code == 0 ? 0 : 1;
 }
 
@@ -1716,22 +1690,6 @@ static int configureTask(const wchar_t *user) {
 
 // Runs elevated (--install): copies this exe to Program Files (closing the running copy,
 // which keeps it locked) and sets up the task as settings.yaml says.
-static void migrateOldData(void);
-static void deleteFolder(const wchar_t *dir);
-
-// What Macify (the name up to 1.31) installed: its Program Files folder and its entry in
-// Installed apps. Its task, startup entry and Start menu shortcut are replaced elsewhere.
-static void removeOldInstall(void) {
-  const wchar_t *pf = _wgetenv(L"ProgramW6432");
-  if (!pf) pf = _wgetenv(L"ProgramFiles");
-  if (pf) {
-    wchar_t dir[MAX_PATH];
-    _snwprintf(dir, MAX_PATH, L"%ls\\Macify", pf);
-    if (GetFileAttributesW(dir) != INVALID_FILE_ATTRIBUTES) deleteFolder(dir);
-  }
-  RegDeleteTreeW(HKEY_LOCAL_MACHINE, OLD_UNINSTALL_KEY);
-}
-
 static int installTask(const wchar_t *user, DWORD callerPid) {
   wchar_t exe[MAX_PATH], dir[MAX_PATH], target[MAX_PATH], targetDir[MAX_PATH], stream[MAX_PATH + 20];
   if (!exePath(exe, dir) || !installedPath(target, targetDir)) return 1;
@@ -1748,8 +1706,6 @@ static int installTask(const wchar_t *user, DWORD callerPid) {
     _snwprintf(stream, MAX_PATH + 20, L"%ls:Zone.Identifier", target);
     DeleteFileW(stream);
   }
-  migrateOldData();  // after the old copy has closed
-  removeOldInstall();
   registerUninstallEntry(target, targetDir);
   return configureTask(user);
 }
@@ -1987,6 +1943,7 @@ static void iconApply(HWND w, const wchar_t *exe, bool onlyIfChanged) {
 static void CALLBACK fgEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG child, DWORD thread, DWORD time) {
   (void)h; (void)ev; (void)obj; (void)child; (void)thread; (void)time;
   videoEvaluate();
+  gamepadBacklightEvaluate();
   wchar_t exe[64];
   if (w && gIconCount && windowExe(w, exe)) iconApply(w, exe, true);
 }
@@ -2176,7 +2133,6 @@ static bool shortcutUpdate(const wchar_t *lnk, const IconFile *icons, int iconCo
         curFile = curFile ? curFile + 1 : current;
         size_t appLen = wcslen(app) - 4;  // without .exe
         bool ours = r && ((dir[0] && !_wcsnicmp(current, dir, wcslen(dir))) || wcsstr(current, L"\\Win-Helper\\icon-cache\\") ||
-                          wcsstr(current, L"\\Macify\\icon-cache\\") ||
                           (!_wcsnicmp(curFile, app, appLen) && curFile[appLen] == L'.'));
         if (!r && gRecordCount < 256) r = &gRecords[gRecordCount++];
         if (r) {
@@ -2568,7 +2524,11 @@ static void steamWindowEvent(DWORD ev, HWND w) {
 }
 
 // A game's name in Steam, from the appmanifest file in one of its library folders.
-static bool steamGameName(DWORD id, char *name, size_t len) {
+static wchar_t gSteamGameDir[MAX_PATH];  // the running game's install folder
+
+// A game's name in Steam and its install folder (dir, if given), from the appmanifest file
+// in one of Steam's library folders.
+static bool steamGameName(DWORD id, char *name, size_t len, wchar_t *dir) {
   wchar_t steam[MAX_PATH], path[MAX_PATH];
   DWORD size = sizeof steam;
   if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, NULL, steam, &size) != ERROR_SUCCESS)
@@ -2611,6 +2571,19 @@ static bool steamGameName(DWORD id, char *name, size_t len) {
     const char *e = q ? strchr(q + 1, '"') : NULL;
     if (!e) continue;
     snprintf(name, len, "%.*s", (int)(e - q - 1), q + 1);
+    if (dir) {  // steamapps\common\<installdir>
+      dir[0] = 0;
+      const char *ip = strstr(text, "\"installdir\"");
+      const char *iq = ip ? strchr(ip + 12, '"') : NULL;
+      const char *ie = iq ? strchr(iq + 1, '"') : NULL;
+      wchar_t install[MAX_PATH];
+      char raw[MAX_PATH];
+      if (ie) {
+        snprintf(raw, sizeof raw, "%.*s", (int)(ie - iq - 1), iq + 1);
+        if (MultiByteToWideChar(CP_UTF8, 0, raw, -1, install, MAX_PATH))
+          _snwprintf(dir, MAX_PATH, L"%ls\\steamapps\\common\\%ls", lib, install);
+      }
+    }
     return true;
   }
   return false;
@@ -2624,6 +2597,8 @@ static int steamGameEntry(DWORD id, const char *name) {
     if (!strcmp(gGameNames[i], idText) || (name[0] && !_stricmp(gGameNames[i], name))) return i;
   return -1;
 }
+
+static void gamepadBacklightEvaluate(void);
 
 static void steamGameChanged(DWORD id) {
   if (id == gSteamGame) return;
@@ -2653,7 +2628,7 @@ static void steamGameChanged(DWORD id) {
   gSteamGame = id;
   if (id) {
     char name[128] = "";
-    steamGameName(id, name, sizeof name);
+    steamGameName(id, name, sizeof name, gSteamGameDir);
     if (name[0]) snprintf(gSteamGameKey, sizeof gSteamGameKey, "%s", name);
     else snprintf(gSteamGameKey, sizeof gSteamGameKey, "%lu", id);
     LOG("Steam game started: \"%s\" (app ID %lu)\n", name, id);
@@ -2668,7 +2643,9 @@ static void steamGameChanged(DWORD id) {
     }
     free(c);
   }
+  if (!id) gSteamGameDir[0] = 0;
   steamEcoCheck();
+  gamepadBacklightEvaluate();
 }
 
 static DWORD steamRunningGame(void) {
@@ -2686,7 +2663,7 @@ static void steamKeyWatch(void) {  // (again) after each change
 // The registry said something changed in Steam's key.
 static void steamKeyChanged(void) {
   steamKeyWatch();
-  if (gSteamModes) steamGameChanged(steamRunningGame());
+  steamGameChanged(steamRunningGame());  // its G-Helper part only with steamChangesGHelperModes
 }
 
 // After loading settings, and at startup. Main thread of the running copy only.
@@ -2705,11 +2682,10 @@ static void steamUpdate(void) {
     gGpuOnByUs = false;
     gPerfSaved = gPerfSet = -1;
     gSteamOpen = false;
-    gSteamGame = 0;
-    return;
+  } else {
+    steamRecheck();
   }
-  steamRecheck();
-  steamGameChanged(steamRunningGame());
+  steamGameChanged(steamRunningGame());  // the running game is followed for the gamepad backlight too
 }
 
 // ---------------------------------------------------------------- keyboard backlight and fullscreen video
@@ -2729,6 +2705,7 @@ static bool gVideoBacklight = true;      // settings.yaml: turnKeyboardBacklight
 static volatile HWND gVideoWindow;       // the fullscreen window being checked, or NULL
 static HANDLE gVideoWake;
 static bool gBacklightOff, gAppBar;
+static bool gBacklightVideo, gBacklightGame;  // why it should be off: a fullscreen video, a gamepad game
 
 static void backlightAcpi(int level) {
   HANDLE h = CreateFileW(L"\\\\.\\ATKACPI", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
@@ -2790,12 +2767,19 @@ static int backlightNormal(void) {
   return level < 0 ? 0 : level > 3 ? 3 : level;
 }
 
-static void backlightOff(bool off) {
+// Off while a fullscreen video or a gamepad game wants it off, otherwise G-Helper's.
+static void backlightUpdate(void) {
+  bool off = gBacklightVideo || gBacklightGame;
   if (off == gBacklightOff) return;
   gBacklightOff = off;
   int level = off ? 0 : backlightNormal();
   backlightSet(level);
-  LOG("keyboard backlight %s (%d)\n", off ? "off: fullscreen video" : "back on", level);
+  LOG("keyboard backlight %s (%d)\n", off ? (gBacklightVideo ? "off: fullscreen video" : "off: gamepad game") : "back on", level);
+}
+
+static void backlightOff(bool off) {  // for fullscreen videos
+  gBacklightVideo = off;
+  backlightUpdate();
 }
 
 // ---- media sessions (thread)
@@ -3007,12 +2991,95 @@ static void videoUpdate(void) {
 
 // Quitting: the backlight back on, and the app bar away.
 static void videoQuit(void) {
+  gBacklightGame = false;
   backlightOff(false);
   if (gAppBar) {
     APPBARDATA abd = { .cbSize = sizeof abd, .hWnd = gWnd };
     SHAppBarMessage(ABM_REMOVE, &abd);
     gAppBar = false;
   }
+}
+
+// ---------------------------------------------------------------- keyboard backlight and gamepad games
+//
+// "turnKeyboardBacklightOffForGamepadGames": while a Steam game's window is in front and
+// a gamepad is connected, the keyboard backlight is off. A gamepad is a HID game
+// controller or an XInput (Xbox) controller; Windows says when devices come and go
+// (WM_DEVICECHANGE), and then they're counted. Input from them is never read.
+
+static bool gGamepadBacklight = true;  // settings.yaml: turnKeyboardBacklightOffForGamepadGames
+static bool gGamepad;                  // a gamepad is connected
+
+static bool gamepadConnected(void) {
+  UINT count = 0;
+  if (GetRawInputDeviceList(NULL, &count, sizeof(RAWINPUTDEVICELIST)) == 0 && count) {
+    RAWINPUTDEVICELIST *list = malloc(count * sizeof *list);
+    if (list) {
+      UINT n = GetRawInputDeviceList(list, &count, sizeof *list);
+      for (UINT i = 0; i < n && n != (UINT)-1; i++) {
+        if (list[i].dwType != RIM_TYPEHID) continue;
+        RID_DEVICE_INFO info = { .cbSize = sizeof info };
+        UINT size = sizeof info;
+        if (GetRawInputDeviceInfoW(list[i].hDevice, RIDI_DEVICEINFO, &info, &size) != (UINT)-1 &&
+            info.hid.usUsagePage == HID_USAGE_PAGE_GENERIC &&
+            (info.hid.usUsage == HID_USAGE_GENERIC_JOYSTICK || info.hid.usUsage == HID_USAGE_GENERIC_GAMEPAD)) {
+          free(list);
+          return true;
+        }
+      }
+      free(list);
+    }
+  }
+  static HMODULE xinput;
+  typedef DWORD (WINAPI *XInputCapsFn)(DWORD, DWORD, void *);
+  static XInputCapsFn caps;
+  if (!xinput && (xinput = LoadLibraryW(L"xinput1_4.dll")) != NULL)
+    caps = (XInputCapsFn)(void *)GetProcAddress(xinput, "XInputGetCapabilities");
+  BYTE buf[64];  // XINPUT_CAPABILITIES
+  for (DWORD i = 0; caps && i < 4; i++)
+    if (caps(i, 0, buf) == ERROR_SUCCESS) return true;
+  return false;
+}
+
+// Is the window in front one of the running Steam game's (its program is in the game's folder)?
+static bool gameWindowInFront(void) {
+  if (!gSteamGame || !gSteamGameDir[0]) return false;
+  HWND w = GetForegroundWindow();
+  DWORD pid = 0;
+  if (!w || !GetWindowThreadProcessId(w, &pid)) return false;
+  HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!p) return false;
+  wchar_t path[MAX_PATH];
+  DWORD n = MAX_PATH;
+  bool ok = QueryFullProcessImageNameW(p, 0, path, &n);
+  CloseHandle(p);
+  size_t len = wcslen(gSteamGameDir);
+  return ok && !_wcsnicmp(path, gSteamGameDir, len) && path[len] == L'\\';
+}
+
+// After the window in front, the running game or the gamepads changed.
+static void gamepadBacklightEvaluate(void) {
+  if (!gWnd) return;
+  bool want = gGamepadBacklight && gGamepad && gameWindowInFront();
+  if (want != gBacklightGame) {
+    gBacklightGame = want;
+    backlightUpdate();
+  }
+}
+
+// Devices changed (WM_DEVICECHANGE, after a moment): count the gamepads again.
+static void gamepadsChanged(void) {
+  bool now = gamepadConnected();
+  if (now != gGamepad) LOG("gamepad %s\n", now ? "connected" : "disconnected");
+  gGamepad = now;
+  gamepadBacklightEvaluate();
+}
+
+// After loading settings, and at startup.
+static void gamepadUpdate(void) {
+  if (!gWnd) return;
+  windowWatchUpdate();
+  gamepadsChanged();
 }
 
 // ---------------------------------------------------------------- title bar colors
@@ -3081,7 +3148,7 @@ static void windowWatchUpdate(void) {
     gTbHook = SetWinEventHook(want == 2 ? EVENT_OBJECT_DESTROY : EVENT_OBJECT_SHOW, want == 2 ? EVENT_OBJECT_HIDE : EVENT_OBJECT_SHOW,
                               NULL, tbEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
   have = gTbHook ? want : 0;
-  bool fg = gIconCount || gVideoBacklight;
+  bool fg = gIconCount || gVideoBacklight || gGamepadBacklight;
   if (fg && !gFgHook)
     gFgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, fgEvent, 0, 0,
                               WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
@@ -3137,7 +3204,6 @@ static int uninstallNow(DWORD waitPid) {
     deleteFolder(path);
   }
   RegDeleteTreeW(HKEY_LOCAL_MACHINE, UNINSTALL_KEY);
-  removeOldInstall();  // anything left from when it was called Macify
 
   // The program folder. If this is the installed copy it can't delete its own exe while
   // running (nor while the "--uninstall" copy shows its last message): a hidden command
@@ -3333,9 +3399,7 @@ static void debugFinish(void) {
 
 #define FOUND_STARTUP 1
 #define FOUND_ADMIN   2
-#define FOUND_SPEED   2048  // threeFingerDragSpeed, removed in 1.27: taken out of the file
 #define FOUND_REMAPS  8
-#define FOUND_FREE    4     // (was threeFingerDragSpeed)
 #define FOUND_UPDATES 16
 #define FOUND_JUMP    32
 #define FOUND_TBCOLORS 64
@@ -3343,7 +3407,9 @@ static void debugFinish(void) {
 #define FOUND_STEAM   4096
 #define FOUND_GAMEMODES 8192
 #define FOUND_VIDEO   16384
-#define FOUND_ALL     ((511 & ~FOUND_FREE & ~128) | FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO)  // 128: was keyRemapsForLayout (1.27-1.30)
+#define FOUND_GAMEPAD 32768
+#define FOUND_ALL     (FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | \
+                       FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
@@ -3354,9 +3420,8 @@ typedef struct {
   char tbApps[MAX_TB_APPS][64];
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
-  COLORREF tbOldColor;  // darkTitleBarColor (1.20 only), for converting to titleBarColors
   char iconFolder[MAX_PATH];
-  bool steamModes, videoBacklight;
+  bool steamModes, videoBacklight, gamepadBacklight;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
   int gameModeCount;
@@ -3368,119 +3433,6 @@ static FILETIME gSettingsTime;
 static wchar_t gSettingsError[256];  // a problem found before the tray icon existed
 static HANDLE gSettingsWatch = INVALID_HANDLE_VALUE;
 
-// The settings file was JSON until 1.8. This small JSON parser is kept only to convert
-// such a file to YAML once. Comments (// and /* */) are allowed; unknown keys are
-// ignored. On a syntax error, *err says where and false is returned.
-typedef struct { const char *p, *start; } Json;
-
-static void jsonSkip(Json *j) {
-  for (;;) {
-    while (*j->p == ' ' || *j->p == '\t' || *j->p == '\r' || *j->p == '\n') j->p++;
-    if (j->p[0] == '/' && j->p[1] == '/') { while (*j->p && *j->p != '\n') j->p++; continue; }
-    if (j->p[0] == '/' && j->p[1] == '*') {
-      const char *e = strstr(j->p + 2, "*/");
-      j->p = e ? e + 2 : j->p + strlen(j->p);
-      continue;
-    }
-    if ((unsigned char)j->p[0] == 0xEF && (unsigned char)j->p[1] == 0xBB && (unsigned char)j->p[2] == 0xBF) { j->p += 3; continue; }
-    return;
-  }
-}
-
-static int jsonLine(const Json *j) {
-  int line = 1;
-  for (const char *c = j->start; c < j->p; c++) if (*c == '\n') line++;
-  return line;
-}
-
-static bool jsonString(Json *j, char *out, size_t n) {
-  if (*j->p != '"') return false;
-  size_t o = 0;
-  for (j->p++; *j->p && *j->p != '"'; j->p++) {
-    if (*j->p == '\\' && j->p[1]) j->p++;
-    if (o + 1 < n) out[o++] = *j->p;
-  }
-  if (*j->p != '"') return false;
-  j->p++;
-  out[o] = 0;
-  return true;
-}
-
-static bool jsonBool(Json *j, bool *out) {
-  if (strncmp(j->p, "true", 4) == 0) { *out = true; j->p += 4; return true; }
-  if (strncmp(j->p, "false", 5) == 0) { *out = false; j->p += 5; return true; }
-  return false;
-}
-
-static bool parseSettings(const char *text, Settings *st, char *err, size_t errLen) {
-  Json j = { text, text };
-  jsonSkip(&j);
-  if (*j.p != '{') { snprintf(err, errLen, "expected { at line %d", jsonLine(&j)); return false; }
-  j.p++;
-  for (;;) {
-    jsonSkip(&j);
-    if (*j.p == '}') return true;
-    char key[64];
-    if (!jsonString(&j, key, sizeof key)) { snprintf(err, errLen, "expected a \"name\" at line %d", jsonLine(&j)); return false; }
-    jsonSkip(&j);
-    if (*j.p != ':') { snprintf(err, errLen, "expected : after \"%s\" at line %d", key, jsonLine(&j)); return false; }
-    j.p++;
-    jsonSkip(&j);
-    int line = jsonLine(&j);
-    int bit = strcmp(key, "runAtStartup") == 0 ? FOUND_STARTUP
-            : strcmp(key, "runAsAdministrator") == 0 ? FOUND_ADMIN : 0;
-    bool *flag = bit == FOUND_STARTUP ? &st->runAtStartup : bit == FOUND_ADMIN ? &st->runAsAdmin : NULL;
-    if (strcmp(key, "threeFingerDragAsOneFinger") == 0) st->found |= FOUND_OBSOLETE;  // removed in 1.7
-    if (flag) {
-      if (!jsonBool(&j, flag)) { snprintf(err, errLen, "\"%s\" must be true or false (line %d)", key, line); return false; }
-      st->found |= bit;
-    } else if (strcmp(key, "threeFingerDragSpeed") == 0) {
-      char *end;
-      double v = strtod(j.p, &end);
-      if (end == j.p || !(v > 0) || v > 20) {
-        snprintf(err, errLen, "\"%s\" must be a number above 0, like 1.0 or 1.5 (line %d)", key, line);
-        return false;
-      }
-      st->found |= FOUND_SPEED;
-      j.p = end;
-    } else if (strcmp(key, "keyRemaps") == 0) {
-      if (*j.p != '{') { snprintf(err, errLen, "\"keyRemaps\" must be { ... } (line %d)", line); return false; }
-      j.p++;
-      st->found |= FOUND_REMAPS;
-      for (;;) {
-        jsonSkip(&j);
-        if (*j.p == '}') { j.p++; break; }
-        char from[64], to[64], why[160];
-        int entryLine = jsonLine(&j);
-        if (!jsonString(&j, from, sizeof from)) { snprintf(err, errLen, "expected \"keys\" in keyRemaps at line %d", entryLine); return false; }
-        jsonSkip(&j);
-        if (*j.p != ':') { snprintf(err, errLen, "expected : after \"%s\" at line %d", from, entryLine); return false; }
-        j.p++;
-        jsonSkip(&j);
-        if (!jsonString(&j, to, sizeof to)) { snprintf(err, errLen, "\"%s\" needs \"keys\" to send (line %d)", from, entryLine); return false; }
-        if (!addRemap(st->remaps, &st->remapCount, from, to, why, sizeof why)) {
-          size_t used = strlen(st->skipped);
-          snprintf(st->skipped + used, sizeof st->skipped - used, "%s%s (line %d)", used ? "; " : "", why, entryLine);
-        }
-        jsonSkip(&j);
-        if (*j.p == ',') { j.p++; continue; }
-        if (*j.p == '}') { j.p++; break; }
-        snprintf(err, errLen, "expected , or } in keyRemaps at line %d", jsonLine(&j));
-        return false;
-      }
-    } else {  // unknown key: skip its value
-      char tmp[256];
-      if (*j.p == '"') { if (!jsonString(&j, tmp, sizeof tmp)) { snprintf(err, errLen, "unfinished text at line %d", line); return false; } }
-      else while (*j.p && *j.p != ',' && *j.p != '}' && *j.p != '\n') j.p++;
-      LOG("settings: ignoring unknown \"%s\"\n", key);
-    }
-    jsonSkip(&j);
-    if (*j.p == ',') { j.p++; continue; }
-    if (*j.p == '}') return true;
-    snprintf(err, errLen, "expected , or } at line %d", jsonLine(&j));
-    return false;
-  }
-}
 
 static bool settingsPath(wchar_t *path) { return dataFile(path, L"settings.yaml"); }
 
@@ -3545,7 +3497,6 @@ static bool yamlBool(const char *v, bool *out) {
   return false;
 }
 
-#define TB_OLD_COLOR 0xFFFFFFFF  // placeholder: darkTitleBarColor, filled in after parsing
 
 static bool tbParseColor(const char *v, COLORREF *out) {
   const char *hex = v[0] == '#' ? v + 1 : v;
@@ -3556,7 +3507,7 @@ static bool tbParseColor(const char *v, COLORREF *out) {
   return true;
 }
 
-// Adds one app (to titleBarColors, or darkTitleBarApps from 1.20).
+// Adds one app to titleBarColors.
 static bool tbAddApp(Settings *st, const char *name, COLORREF color, int lineNo, char *err, size_t errLen) {
   if (!*name) return true;
   if (st->tbAppCount >= MAX_TB_APPS) { snprintf(err, errLen, "titleBarColors can have at most %d apps (line %d)", MAX_TB_APPS, lineNo); return false; }
@@ -3579,7 +3530,7 @@ static bool tbAddEntry(Settings *st, const char *app, const char *color, int lin
 static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t errLen) {
   static char buf[65536];
   snprintf(buf, sizeof buf, "%s", text);
-  bool inRemaps = false, inColors = false, inOldApps = false, inLayouts = false, inBalanced = false, inGameModes = false;
+  bool inRemaps = false, inColors = false, inBalanced = false, inGameModes = false;
   int lineNo = 0;
   for (char *line = buf, *next; line; line = next) {
     next = strchr(line, '\n');
@@ -3601,12 +3552,6 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       continue;
     }
     if (listEntry && inGameModes) content = yamlTrim(content + 1);  // also accept  - "Game": balanced
-    if (listEntry && inOldApps) {  // darkTitleBarApps (1.20):  - Plex.exe
-      char name[64];
-      if (!yamlScalar(yamlTrim(content + 1), name, sizeof name)) { snprintf(err, errLen, "a quote isn't closed on line %d", lineNo); return false; }
-      if (!tbAddApp(st, name, TB_OLD_COLOR, lineNo, err, errLen)) return false;
-      continue;
-    }
     if (listEntry && inColors) content = yamlTrim(content + 1);  // also accept  - Plex.exe: "#202020"
     else if (listEntry) { snprintf(err, errLen, "line %d is a list entry (- ...), which isn't used here", lineNo); return false; }
 
@@ -3636,11 +3581,8 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       if (!tbAddEntry(st, key, value, lineNo, err, errLen)) return false;
       continue;
     }
-    // keyRemapsForLayout (1.27-1.30): its remaps join keyRemaps, replacing the same keys,
-    // and the file is rewritten without it. Its layout lines ("sv-SE:") are skipped.
-    if (indented && inLayouts && (!*value || !strcmp(rawValue, "{}"))) continue;
-    if (indented) {  // an entry under keyRemaps or a layout
-      if (!inRemaps && !inLayouts) { snprintf(err, errLen, "line %d is indented, but isn't under keyRemaps", lineNo); return false; }
+    if (indented) {  // an entry under keyRemaps
+      if (!inRemaps) { snprintf(err, errLen, "line %d is indented, but isn't under keyRemaps", lineNo); return false; }
       char why[160];
       if (!*value) snprintf(why, sizeof why, "\"%s\": no keys to send", key);
       if (!*value || !addRemap(st->remaps, &st->remapCount, key, value, why, sizeof why)) {
@@ -3650,8 +3592,11 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       continue;
     }
 
-    inRemaps = inColors = inOldApps = inLayouts = inBalanced = inGameModes = false;
-    if (!strcmp(key, "turnKeyboardBacklightOffOnFullscreenVideoPlayback")) {
+    inRemaps = inColors = inBalanced = inGameModes = false;
+    if (!strcmp(key, "turnKeyboardBacklightOffForGamepadGames")) {
+      if (!yamlBool(value, &st->gamepadBacklight)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_GAMEPAD;
+    } else if (!strcmp(key, "turnKeyboardBacklightOffOnFullscreenVideoPlayback")) {
       if (!yamlBool(value, &st->videoBacklight)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_VIDEO;
     } else if (!strcmp(key, "steamChangesGHelperModes")) {
@@ -3678,24 +3623,6 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       st->found |= FOUND_TBCOLORS;
       st->tbAppCount = 0;
       inColors = !*value;
-    } else if (!strcmp(key, "darkTitleBarApps")) {  // 1.20: converted to titleBarColors
-      st->found |= FOUND_OBSOLETE;
-      inOldApps = !*value;
-      char list[256];  // or [A.exe, B.exe]
-      snprintf(list, sizeof list, "%s", rawValue);
-      size_t len = strlen(list);
-      if (len >= 2 && list[0] == '[' && list[len - 1] == ']') {
-        list[len - 1] = 0;
-        for (char *item = list + 1, *comma; item; item = comma) {
-          comma = strchr(item, ',');
-          if (comma) *comma++ = 0;
-          char name[64];
-          if (yamlScalar(yamlTrim(item), name, sizeof name) && !tbAddApp(st, name, TB_OLD_COLOR, lineNo, err, errLen)) return false;
-        }
-      }
-    } else if (!strcmp(key, "darkTitleBarColor")) {  // 1.20
-      st->found |= FOUND_OBSOLETE;
-      tbParseColor(value, &st->tbOldColor);
     } else if (!strcmp(key, "keyRemaps")) {
       if (*value && strcmp(rawValue, "{}") != 0) {
         snprintf(err, errLen, "keyRemaps (line %d) should be followed by indented lines like  Ctrl+D: Delete", lineNo);
@@ -3703,9 +3630,6 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       }
       st->found |= FOUND_REMAPS;
       inRemaps = !*value;
-    } else if (!strcmp(key, "keyRemapsForLayout")) {  // 1.27-1.30, see above
-      st->found |= FOUND_OBSOLETE;
-      inLayouts = !*value;
     } else if (!strcmp(key, "checkForUpdatesOnStart")) {
       if (!yamlBool(value, &st->checkUpdates)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_UPDATES;
@@ -3713,8 +3637,6 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       bool *flag = !strcmp(key, "runAtStartup") ? &st->runAtStartup : &st->runAsAdmin;
       if (!yamlBool(value, flag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= flag == &st->runAtStartup ? FOUND_STARTUP : FOUND_ADMIN;
-    } else if (!strcmp(key, "threeFingerDragSpeed")) {  // removed in 1.27
-      st->found |= FOUND_SPEED;
     } else if (!strcmp(key, "threeFingerDragJumpThreshold")) {
       char *end;
       double v = strtod(value, &end);
@@ -3728,8 +3650,6 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       LOG("settings: ignoring unknown \"%s\"\n", key);
     }
   }
-  for (int i = 0; i < st->tbAppCount; i++)
-    if (st->tbColors[i] == TB_OLD_COLOR) st->tbColors[i] = st->tbOldColor;
   return true;
 }
 
@@ -3743,8 +3663,6 @@ static const char kHelpAdmin[] =
   "# Run with admin rights, so it also works in admin windows: true or false.\n";
 static const char kHelpUpdates[] =
   "# When Win-Helper starts, check GitHub for a newer version and offer to install it: true or false.\n";
-static const char kHelpSpeedOld[] =  // threeFingerDragSpeed, removed in 1.27
-  "# Multiplies the three-finger drag speed. 1.0 matches the normal pointer, 1.5 is 50% faster.";
 static const char kHelpJump[] =
   "# Some touchpads briefly report a much bigger movement than the real one, mostly when a\n"
   "# drag starts fast, which makes the cursor jump. A sudden change of more than this many mm\n"
@@ -3765,6 +3683,10 @@ static const char kHelpVideo[] =
   "# shows up in the Windows media controls (Plex, YouTube in Chrome or Edge, VLC, ...),\n"
   "# and back on (to G-Helper's brightness) when you pause, leave fullscreen or switch to\n"
   "# another window. ASUS laptops (TUF and ROG).\n";
+static const char kHelpGamepad[] =
+  "# Turns the keyboard backlight off while a Steam game's window is in front and a gamepad\n"
+  "# is connected, and back on when you switch to another window, the game ends or the\n"
+  "# gamepad disconnects. ASUS laptops (TUF and ROG).\n";
 static const char kHelpGameModes[] =
   "# Performance modes for specific Steam games. Win-Helper fills this in by itself: when\n"
   "# you switch G-Helper to another mode while a game is running, that mode is used for the\n"
@@ -3856,7 +3778,8 @@ static void settingsWrite(void) {
     fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
   }
   fprintf(f, "\n%sturnKeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%s", kHelpVideo,
-          gVideoBacklight ? "true" : "false", kHelpRemaps);
+          gVideoBacklight ? "true" : "false", kHelpGamepad);
+  fprintf(f, "turnKeyboardBacklightOffForGamepadGames: %s\n\n%s", gGamepadBacklight ? "true" : "false", kHelpRemaps);
   AcquireSRWLockShared(&gRemapLock);
   fputs(gRemapCount ? "keyRemaps:\n" : "keyRemaps: {}\n", f);
   for (int i = 0; i < gRemapCount; i++) {
@@ -3994,35 +3917,6 @@ static void settingsInsertLine(const char *help, const char *line, const char *b
   markOwnWrite(path);
 }
 
-// Takes a removed setting out of the file without touching the rest: its line, the
-// explanation Win-Helper wrote above it (if still there), and one blank line after it.
-static void settingsRemoveLine(const char *name, const char *help) {
-  wchar_t path[MAX_PATH];
-  if (!settingsPath(path)) return;
-  static char text[65536];
-  FILE *f = _wfopen(path, L"rb");
-  size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
-  if (f) fclose(f);
-  text[n] = 0;
-  size_t nameLen = strlen(name);
-  char *prev = NULL;
-  for (char *l = text; l && *l; prev = l, l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
-    if (strncmp(l, name, nameLen) || (l[nameLen] != ':' && l[nameLen] != ' ')) continue;
-    char *start = l, *end = strchr(l, '\n');
-    end = end ? end + 1 : l + strlen(l);
-    size_t helpLen = strlen(help);
-    if (prev && !strncmp(prev, help, helpLen) && (prev[helpLen] == '\n' || prev[helpLen] == '\r')) start = prev;
-    if (*end == '\n') end++;
-    else if (end[0] == '\r' && end[1] == '\n') end += 2;
-    f = _wfopen(path, L"wb");
-    if (!f) return;
-    fwrite(text, 1, (size_t)(start - text), f);
-    fputs(end, f);
-    fclose(f);
-    markOwnWrite(path);
-    return;
-  }
-}
 
 // Applies parsed settings. userEdit: the user saved the file, so confirm the changes.
 static void settingsApply(Settings *st, bool userEdit) {
@@ -4062,15 +3956,17 @@ static void settingsApply(Settings *st, bool userEdit) {
   bool videoChanged = st->videoBacklight != gVideoBacklight;
   gVideoBacklight = st->videoBacklight;
   if (videoChanged) videoUpdate();
+  bool gamepadChanged = st->gamepadBacklight != gGamepadBacklight;
+  gGamepadBacklight = st->gamepadBacklight;
+  if (gamepadChanged) gamepadUpdate();
   LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
       "threeFingerDragJumpThreshold %.1f, %d title bar colors, %d key remaps\n", gRunAtStartup, gRunAsAdmin, gCheckUpdates,
       gJumpMm, gTbAppCount, gRemapCount);
   if (st->skipped[0]) LOG("settings: skipped %s\n", st->skipped);
   // From an older version: add missing settings (and the explanation), drop removed ones.
   // Settings added since: insert just those, keeping the user's file (and comments) as is.
-  if ((st->found & FOUND_SPEED) && !(st->found & FOUND_OBSOLETE)) settingsRemoveLine("threeFingerDragSpeed", kHelpSpeedOld);
   int missing = FOUND_ALL & ~st->found;
-  if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO))) {
+  if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD))) {
     if (missing & FOUND_UPDATES)
       settingsInsertLine(kHelpUpdates, "checkForUpdatesOnStart: true", "# Some touchpads briefly report");
     if (missing & FOUND_JUMP)
@@ -4085,6 +3981,8 @@ static void settingsApply(Settings *st, bool userEdit) {
       settingsInsertLine(kHelpGameModes, "steamGameModes: {}", "# Key remaps");
     if (missing & FOUND_VIDEO)
       settingsInsertLine(kHelpVideo, "turnKeyboardBacklightOffOnFullscreenVideoPlayback: true", "# Key remaps");
+    if (missing & FOUND_GAMEPAD)
+      settingsInsertLine(kHelpGamepad, "turnKeyboardBacklightOffForGamepadGames: true", "# Key remaps");
   } else if (missing || (st->found & FOUND_OBSOLETE)) {
     settingsWrite();
   }
@@ -4103,9 +4001,8 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = true;  // for anything the file leaves out
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = true;  // for anything the file leaves out
   st->jump = 0;  // off: only some touchpads need it
-  st->tbOldColor = RGB(0x20, 0x20, 0x20);
 }
 
 // Tray menu > Reset settings: after confirming, settings.yaml is rewritten with every
@@ -4132,26 +4029,17 @@ static size_t readSmallFile(const wchar_t *path, char *text, size_t size) {
   return n;
 }
 
-// Loads settings.yaml if it changed since last time. Creates it on first run, or from
-// settings.json (versions up to 1.8). userEdit: the user saved it.
+// Loads settings.yaml if it changed since last time. Creates it on first run. userEdit:
+// the user saved it.
 static void settingsLoad(bool userEdit) {
   static Settings st;  // big (the remap list): not on the stack
   static char text[65536];
-  wchar_t path[MAX_PATH], json[MAX_PATH];
+  wchar_t path[MAX_PATH];
   if (!settingsPath(path)) return;
   WIN32_FILE_ATTRIBUTE_DATA a;
   if (!GetFileAttributesExW(path, GetFileExInfoStandard, &a)) {
-    char err[160];
     settingsDefaults(&st);
-    if (dataFile(json, L"settings.json") && readSmallFile(json, text, sizeof text) &&
-        parseSettings(text, &st, err, sizeof err)) {
-      st.found |= FOUND_OBSOLETE;  // write the YAML file in any case
-      settingsApply(&st, false);
-      DeleteFileW(json);
-      LOG("settings: converted settings.json to settings.yaml\n");
-    } else {
-      settingsApply(&st, false);  // first run: defaults (written by settingsApply)
-    }
+    settingsApply(&st, false);  // first run: defaults (written by settingsApply)
     return;
   }
   if (CompareFileTime(&a.ftLastWriteTime, &gSettingsTime) == 0) return;  // unchanged
@@ -4460,8 +4348,8 @@ static void cleanUpdateDownloads(void) {
   wchar_t tmp[MAX_PATH], pattern[MAX_PATH], path[MAX_PATH], self[MAX_PATH];
   GetModuleFileNameW(NULL, self, MAX_PATH);
   GetTempPathW(MAX_PATH, tmp);
-  static const wchar_t *const names[2] = { L"win-helper-update-*.exe", L"macify-update-*.exe" };  // and from before the rename
-  for (int i = 0; i < 2; i++) {
+  static const wchar_t *const names[1] = { L"win-helper-update-*.exe" };
+  for (int i = 0; i < 1; i++) {
     _snwprintf(pattern, MAX_PATH, L"%ls%ls", tmp, names[i]);
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pattern, &fd);
@@ -4486,6 +4374,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_SETTINGS) { KillTimer(w, TIMER_SETTINGS); settingsLoad(true); return 0; }
       if (wp == TIMER_ICONS) { KillTimer(w, TIMER_ICONS); iconsLoad(); return 0; }
       if (wp == TIMER_STEAM_ECO) { steamEcoTimer(); return 0; }
+      if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); return 0; }
       if (wp == TIMER_BACKLIGHT) { KillTimer(w, TIMER_BACKLIGHT); if (gBacklightOff) backlightSet(0); return 0; }
       if (wp == TIMER_STEAM_WINDOWS) { KillTimer(w, TIMER_STEAM_WINDOWS); steamRecheck(); return 0; }
       if (wp == TIMER_UPDATE_CHECK) { KillTimer(w, TIMER_UPDATE_CHECK); if (gCheckUpdates) updateCheck(true); return 0; }
@@ -4505,6 +4394,9 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       // G-Helper sets the backlight again after these: turn it off again after it.
       if ((wp == PBT_APMPOWERSTATUSCHANGE || wp == PBT_APMRESUMEAUTOMATIC) && gBacklightOff)
         SetTimer(w, TIMER_BACKLIGHT, 2000, NULL);
+      return TRUE;
+    case WM_DEVICECHANGE:
+      if (wp == DBT_DEVNODES_CHANGED) SetTimer(w, TIMER_GAMEPADS, 1000, NULL);
       return TRUE;
     case WM_APPBAR_NOTIFY:
       if (wp == ABN_FULLSCREENAPP) videoEvaluate();
@@ -4539,23 +4431,6 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(w, msg, wp, lp);
 }
 
-// First run after the rename: move %APPDATA%\three-finger-drag to %APPDATA%\Win-Helper.
-// First run after a rename: move %APPDATA%\Macify (or, from before that,
-// %APPDATA%\three-finger-drag) to %APPDATA%\Win-Helper.
-static void migrateOldData(void) {
-  const wchar_t *appData = _wgetenv(L"APPDATA");
-  if (!appData) return;
-  wchar_t from[MAX_PATH], to[MAX_PATH];
-  _snwprintf(to, MAX_PATH, L"%ls\\Win-Helper", appData);
-  if (GetFileAttributesW(to) != INVALID_FILE_ATTRIBUTES) return;
-  static const wchar_t *const old[2] = { OLD_NAME2, OLD_NAME };
-  for (int i = 0; i < 2; i++) {
-    _snwprintf(from, MAX_PATH, L"%ls\\%ls", appData, old[i]);
-    if (GetFileAttributesW(from) == INVALID_FILE_ATTRIBUTES) continue;
-    for (int tries = 0; tries < 20 && !MoveFileW(from, to); tries++) Sleep(250);  // a closing copy may hold it
-    return;
-  }
-}
 
 static int run(void) {
   InitializeCriticalSection(&gLogLock);
@@ -4571,27 +4446,8 @@ static int run(void) {
   if (argv && argc >= 2 && wcscmp(argv[1], L"--update") == 0)
     return applyUpdate(argc >= 3 ? wcstoul(argv[2], NULL, 10) : 0);
 
-  // The old version (before the rename) still running would fight over the same input.
-  HANDLE old = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\" OLD_NAME);
-  if (old || GetLastError() == ERROR_ACCESS_DENIED) {
-    if (old) CloseHandle(old);
-    MessageBoxW(NULL, L"The old three-finger-drag app is still running.\n\n"
-                      L"Quit it from its tray icon (three dots), then start Win-Helper again.",
-                L"Win-Helper", MB_OK | MB_ICONINFORMATION);
-    return 0;
-  }
-  // Macify (the name up to 1.31) still running would fight over the same input: close it.
-  HWND oldWnd = FindWindowW(L"MacifyWindow", NULL);
-  if (oldWnd) {
-    PostMessageW(oldWnd, RegisterWindowMessageW(L"MacifyQuit"), 0, 0);
-    for (int i = 0; i < 50 && FindWindowW(L"MacifyWindow", NULL); i++) Sleep(100);
-  }
-  migrateOldData();
   gQuitMsg = RegisterWindowMessageW(L"Win-HelperQuit");
   settingsLoad(false);
-  wchar_t oldMarker[MAX_PATH];  // replaced by task.txt
-  if (dataFile(oldMarker, L"autostart.txt")) DeleteFileW(oldMarker);
-  if (dataFile(oldMarker, L"autostart-off")) DeleteFileW(oldMarker);
 
   // Started from anywhere but Program Files (a download, a fresh build): install or update.
   if (!isElevated() && !isInstalledCopy() && !installDeclined()) {
@@ -4667,6 +4523,7 @@ static int run(void) {
   iconsUpdate();
   steamUpdate();
   videoUpdate();
+  gamepadUpdate();
   titleBarsUpdate();  // the first settingsLoad ran before there was a window, and this one
                       // skips the unchanged file: title bars wouldn't be colored until an edit
   settingsWatchStart();
