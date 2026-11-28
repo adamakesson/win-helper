@@ -2336,17 +2336,20 @@ static void iconsUpdate(void) {
 // changes its modes, by sending G-Helper's own hotkeys (see its InputDispatcher.cs):
 // - a Steam window opening turns the GPU on (Standard) if it was in Eco, so it's ready
 //   before a game starts; with Steam's windows closed and no game running it goes back to
-//   Eco after 10 seconds, if it's still on;
-// - a running Steam game gets turbo (balanced for "balancedModeGames"), and the mode
-//   from before comes back when it ends, if it's still the one set here.
+//   Eco after 5 seconds, if it's still on;
+// - a running Steam game gets turbo, or its mode in "steamGameModes", and the mode from
+//   before comes back when it ends. A mode switched to during a game is remembered for
+//   it in steamGameModes (written into settings.yaml).
 // The current modes come from G-Helper's config.json, which it writes about 2 seconds
 // after a change. Steam's windows come from the window notifications (title bar colors),
 // the running game from Steam's RunningAppID registry value. Nothing is polled.
 
-#define MAX_BALANCED 32
+#define MAX_GAME_MODES 64
 static bool gSteamModes = true;                 // settings.yaml: steamChangesGHelperModes
-static char gBalanced[MAX_BALANCED][128];       // settings.yaml: balancedModeGames
-static int gBalancedCount;
+static char gGameNames[MAX_GAME_MODES][128];    // settings.yaml: steamGameModes (name or app ID)
+static int gGameModes[MAX_GAME_MODES];          // G-Helper mode for each
+static int gGameModeCount;
+static char gSteamGameKey[128];                 // the running game's name (or app ID)
 static bool gSteamOpen;                         // a Steam window is open
 static DWORD gSteamGame;                        // the running game's app ID, 0 for none
 static bool gGpuOnByUs;                         // the GPU was turned on here (from Eco)
@@ -2357,6 +2360,15 @@ static bool gSteamRecheckPending, gHotkeysOffNoted;
 
 #define GH_BALANCED 0  // G-Helper's performance modes
 #define GH_TURBO 1
+static const char *const kModeNames[5] = { "balanced", "turbo", "silent", "custom1", "custom2" };
+
+static int modeFromName(const char *name) {
+  for (int i = 0; i < 5; i++)
+    if (!_stricmp(name, kModeNames[i])) return i;
+  return -1;
+}
+
+static void settingsSetGameMode(const char *game, int mode);
 #define GH_GPU_ECO 0   // and GPU modes
 #define GH_GPU_STANDARD 1
 
@@ -2477,9 +2489,9 @@ static BOOL CALLBACK steamEnum(HWND w, LPARAM lp) {
   return TRUE;
 }
 
-// Eco 10 seconds after Steam and its games are all closed, if the GPU was turned on here.
+// Eco 5 seconds after Steam and its games are all closed, if the GPU was turned on here.
 static void steamEcoCheck(void) {
-  if (gGpuOnByUs && !gSteamOpen && !gSteamGame) SetTimer(gWnd, TIMER_STEAM_ECO, 10000, NULL);
+  if (gGpuOnByUs && !gSteamOpen && !gSteamGame) SetTimer(gWnd, TIMER_STEAM_ECO, 5000, NULL);
   else KillTimer(gWnd, TIMER_STEAM_ECO);
 }
 
@@ -2576,40 +2588,57 @@ static bool steamGameName(DWORD id, char *name, size_t len) {
   return false;
 }
 
-static bool steamGameBalanced(DWORD id, const char *name) {
+// The game's entry in steamGameModes (by name or app ID), or -1.
+static int steamGameEntry(DWORD id, const char *name) {
   char idText[16];
   snprintf(idText, sizeof idText, "%lu", id);
-  for (int i = 0; i < gBalancedCount; i++)
-    if (!strcmp(gBalanced[i], idText) || (name[0] && !_stricmp(gBalanced[i], name))) return true;
-  return false;
+  for (int i = 0; i < gGameModeCount; i++)
+    if (!strcmp(gGameNames[i], idText) || (name[0] && !_stricmp(gGameNames[i], name))) return i;
+  return -1;
 }
 
 static void steamGameChanged(DWORD id) {
   if (id == gSteamGame) return;
   DWORD before = gSteamGame;
-  gSteamGame = id;
-  if (id) {
-    char name[128] = "";
-    steamGameName(id, name, sizeof name);
-    LOG("Steam game started: \"%s\" (app ID %lu)\n", name, id);
-    GHelperConfig *c = malloc(sizeof *c);
-    if (c && gHelperReady(c)) {
-      int target = steamGameBalanced(id, name) ? GH_BALANCED : GH_TURBO;
-      if (gPerfSaved < 0) gPerfSaved = gHelperInt(c, "performance_mode", -1);  // not again for a next game
-      if (gPerfSaved >= 0 && gHelperInt(c, "performance_mode", -1) != target) gHelperSetMode(c, target);
-      gPerfSet = target;
-    }
-    free(c);
-  } else {
+  if (before) {  // ended (or another game started right after)
     LOG("Steam game ended (app ID %lu)\n", before);
     GHelperConfig *c = malloc(sizeof *c);
     if (gPerfSaved >= 0 && c && gHelperReady(c)) {
       int now = gHelperInt(c, "performance_mode", -1);
-      if (now == gPerfSet && gPerfSaved != gPerfSet && gPerfSaved <= 4) gHelperSetMode(c, gPerfSaved);
-      else if (now != gPerfSet) LOG("G-Helper: performance mode changed meanwhile, left as it is\n");
+      if (now >= 0 && now <= 4 && now != gPerfSet) {  // switched during the game: remember it for the game
+        int e = steamGameEntry(before, gSteamGameKey);
+        if (e < 0 && gGameModeCount < MAX_GAME_MODES) {
+          e = gGameModeCount++;
+          snprintf(gGameNames[e], 128, "%s", gSteamGameKey);
+        }
+        if (e >= 0) {
+          gGameModes[e] = now;
+          settingsSetGameMode(gGameNames[e], now);
+          LOG("G-Helper: %s remembered for \"%s\"\n", kModeNames[now], gGameNames[e]);
+        }
+      }
+      if (!id && gPerfSaved <= 4 && now != gPerfSaved) gHelperSetMode(c, gPerfSaved);  // the mode from before
     }
     free(c);
-    gPerfSaved = gPerfSet = -1;
+    if (!id) gPerfSaved = gPerfSet = -1;
+  }
+  gSteamGame = id;
+  if (id) {
+    char name[128] = "";
+    steamGameName(id, name, sizeof name);
+    if (name[0]) snprintf(gSteamGameKey, sizeof gSteamGameKey, "%s", name);
+    else snprintf(gSteamGameKey, sizeof gSteamGameKey, "%lu", id);
+    LOG("Steam game started: \"%s\" (app ID %lu)\n", name, id);
+    GHelperConfig *c = malloc(sizeof *c);
+    if (c && gHelperReady(c)) {
+      int e = steamGameEntry(id, name);
+      int target = e >= 0 ? gGameModes[e] : GH_TURBO;
+      int now = gHelperInt(c, "performance_mode", -1);
+      if (gPerfSaved < 0) gPerfSaved = now;  // not again for a next game
+      if (gPerfSaved >= 0 && now != target) gHelperSetMode(c, target);
+      gPerfSet = target;
+    }
+    free(c);
   }
   steamEcoCheck();
 }
@@ -2980,8 +3009,8 @@ static void debugFinish(void) {
 #define FOUND_TBCOLORS 64
 #define FOUND_ICONS   256
 #define FOUND_STEAM   4096
-#define FOUND_BALANCED 8192
-#define FOUND_ALL     ((511 & ~FOUND_FREE & ~128) | FOUND_STEAM | FOUND_BALANCED)  // 128: was keyRemapsForLayout (1.27-1.30)
+#define FOUND_GAMEMODES 8192
+#define FOUND_ALL     ((511 & ~FOUND_FREE & ~128) | FOUND_STEAM | FOUND_GAMEMODES)  // 128: was keyRemapsForLayout (1.27-1.30)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
@@ -2995,8 +3024,9 @@ typedef struct {
   COLORREF tbOldColor;  // darkTitleBarColor (1.20 only), for converting to titleBarColors
   char iconFolder[MAX_PATH];
   bool steamModes;
-  char balanced[MAX_BALANCED][128];
-  int balancedCount;
+  char gameNames[MAX_GAME_MODES][128];
+  int gameModes[MAX_GAME_MODES];
+  int gameModeCount;
   char skipped[400];  // key remaps that couldn't be used, and why
   int found;          // which settings the file had: FOUND_* bits
 } Settings;
@@ -3214,9 +3244,9 @@ static bool tbAddEntry(Settings *st, const char *app, const char *color, int lin
 }
 
 static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t errLen) {
-  static char buf[8192];
+  static char buf[65536];
   snprintf(buf, sizeof buf, "%s", text);
-  bool inRemaps = false, inColors = false, inOldApps = false, inLayouts = false, inBalanced = false;
+  bool inRemaps = false, inColors = false, inOldApps = false, inLayouts = false, inBalanced = false, inGameModes = false;
   int lineNo = 0;
   for (char *line = buf, *next; line; line = next) {
     next = strchr(line, '\n');
@@ -3231,10 +3261,13 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     if (listEntry && inBalanced) {  // balancedModeGames:  - "Total War: SHOGUN 2"
       char name[128];
       if (!yamlScalar(yamlTrim(content + 1), name, sizeof name)) { snprintf(err, errLen, "a quote isn't closed on line %d", lineNo); return false; }
-      if (st->balancedCount >= MAX_BALANCED) { snprintf(err, errLen, "balancedModeGames can have at most %d games (line %d)", MAX_BALANCED, lineNo); return false; }
-      if (name[0]) snprintf(st->balanced[st->balancedCount++], 128, "%s", name);
+      if (name[0] && st->gameModeCount < MAX_GAME_MODES) {  // 1.33: becomes balanced in steamGameModes
+        snprintf(st->gameNames[st->gameModeCount], 128, "%s", name);
+        st->gameModes[st->gameModeCount++] = GH_BALANCED;
+      }
       continue;
     }
+    if (listEntry && inGameModes) content = yamlTrim(content + 1);  // also accept  - "Game": balanced
     if (listEntry && inOldApps) {  // darkTitleBarApps (1.20):  - Plex.exe
       char name[64];
       if (!yamlScalar(yamlTrim(content + 1), name, sizeof name)) { snprintf(err, errLen, "a quote isn't closed on line %d", lineNo); return false; }
@@ -3255,6 +3288,17 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       return false;
     }
 
+    if ((indented || listEntry) && inGameModes) {
+      int mode = modeFromName(value);
+      if (mode < 0) {
+        snprintf(err, errLen, "the mode for %s must be silent, balanced, turbo, custom1 or custom2 (line %d)", key, lineNo);
+        return false;
+      }
+      if (st->gameModeCount >= MAX_GAME_MODES) { snprintf(err, errLen, "steamGameModes can have at most %d games (line %d)", MAX_GAME_MODES, lineNo); return false; }
+      snprintf(st->gameNames[st->gameModeCount], 128, "%s", key);
+      st->gameModes[st->gameModeCount++] = mode;
+      continue;
+    }
     if ((indented || listEntry) && inColors) {
       if (!tbAddEntry(st, key, value, lineNo, err, errLen)) return false;
       continue;
@@ -3273,18 +3317,20 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       continue;
     }
 
-    inRemaps = inColors = inOldApps = inLayouts = inBalanced = false;
+    inRemaps = inColors = inOldApps = inLayouts = inBalanced = inGameModes = false;
     if (!strcmp(key, "steamChangesGHelperModes")) {
       if (!yamlBool(value, &st->steamModes)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_STEAM;
-    } else if (!strcmp(key, "balancedModeGames")) {
-      st->found |= FOUND_BALANCED;
-      st->balancedCount = 0;
-      inBalanced = !*value;
-      if (*value && strcmp(rawValue, "[]") != 0) {
-        snprintf(err, errLen, "balancedModeGames (line %d) should be followed by indented lines like  - \"Total War: SHOGUN 2\", or be []", lineNo);
+    } else if (!strcmp(key, "steamGameModes")) {
+      if (*value && strcmp(rawValue, "{}") != 0) {
+        snprintf(err, errLen, "steamGameModes (line %d) should be followed by indented lines like  \"Total War: SHOGUN 2\": balanced", lineNo);
         return false;
       }
+      st->found |= FOUND_GAMEMODES;
+      inGameModes = !*value;
+    } else if (!strcmp(key, "balancedModeGames")) {  // 1.33: converted to steamGameModes
+      st->found |= FOUND_OBSOLETE;
+      inBalanced = !*value;
     } else if (!strcmp(key, "appIconsFolder")) {
       snprintf(st->iconFolder, sizeof st->iconFolder, "%s", value);
       st->found |= FOUND_ICONS;
@@ -3373,17 +3419,18 @@ static const char kHelpSteam[] =
   "# While G-Helper is running, Steam changes its modes:\n"
   "# - the GPU is turned on (Standard mode) while a Steam window is open, so it's ready\n"
   "#   before you start a game. When Steam's windows are closed and no game is running, it\n"
-  "#   goes back to Eco after 10 seconds, if it was in Eco before;\n"
-  "# - a running Steam game gets turbo (balanced for the games in balancedModeGames), and\n"
-  "#   the mode you had before comes back when it ends.\n"
+  "#   goes back to Eco after 5 seconds, if it was in Eco before;\n"
+  "# - a running Steam game gets turbo (or its mode in steamGameModes), and the mode you\n"
+  "#   had before comes back when it ends.\n"
   "# Modes you change yourself in G-Helper meanwhile are kept. false turns this off.\n";
-static const char kHelpBalanced[] =
-  "# Steam games that get G-Helper's balanced mode instead of turbo, one indented line\n"
-  "# each, by their name in Steam or their Steam app ID (the debug log shows both when a\n"
-  "# game starts), like:\n"
-  "#   balancedModeGames:\n"
-  "#     - \"Total War: SHOGUN 2\"\n"
-  "# [] means none.\n";
+static const char kHelpGameModes[] =
+  "# Performance modes for specific Steam games. Win-Helper fills this in by itself: when\n"
+  "# you switch G-Helper to another mode while a game is running, that mode is used for the\n"
+  "# game from then on. You can also edit it: the game's name in Steam (or its app ID), then\n"
+  "# silent, balanced, turbo, custom1 or custom2. Games not listed get turbo. Like:\n"
+  "#   steamGameModes:\n"
+  "#     \"Total War: SHOGUN 2\": balanced\n"
+  "# {} means none.\n";
 static const char kHelpIcons[] =
   "# Folder with replacement app icons, each named after the app's program file (see Task\n"
   "# Manager > Details): Plex.ico or Plex.png replaces the icon of Plex.exe, in its windows\n"
@@ -3459,12 +3506,12 @@ static void settingsWrite(void) {
   snprintf(folder, sizeof folder, "%ls", gIconSetting);
   fprintf(f, "\n%sappIconsFolder: ", kHelpIcons);
   yamlPut(f, folder);
-  fprintf(f, "\n\n%ssteamChangesGHelperModes: %s\n\n%s", kHelpSteam, gSteamModes ? "true" : "false", kHelpBalanced);
-  fputs(gBalancedCount ? "balancedModeGames:\n" : "balancedModeGames: []\n", f);
-  for (int i = 0; i < gBalancedCount; i++) {
-    fputs("  - ", f);
-    yamlPut(f, gBalanced[i]);
-    fputc('\n', f);
+  fprintf(f, "\n\n%ssteamChangesGHelperModes: %s\n\n%s", kHelpSteam, gSteamModes ? "true" : "false", kHelpGameModes);
+  fputs(gGameModeCount ? "steamGameModes:\n" : "steamGameModes: {}\n", f);
+  for (int i = 0; i < gGameModeCount; i++) {
+    fputs("  ", f);
+    yamlPut(f, gGameNames[i]);
+    fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
   }
   fprintf(f, "\n%s", kHelpRemaps);
   AcquireSRWLockShared(&gRemapLock);
@@ -3486,7 +3533,7 @@ static void settingsWrite(void) {
 static void settingsSetBool(const char *name, bool value) {
   wchar_t path[MAX_PATH];
   if (!settingsPath(path)) return;
-  char text[8192];
+  static char text[65536];
   FILE *f = _wfopen(path, L"rb");
   size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
   if (f) fclose(f);
@@ -3512,12 +3559,79 @@ static void settingsSetBool(const char *name, bool value) {
   settingsWrite();
 }
 
+// Sets one game's line under steamGameModes, leaving the rest of the file as it is.
+static void settingsSetGameMode(const char *game, int mode) {
+  wchar_t path[MAX_PATH];
+  if (!settingsPath(path)) return;
+  static char text[65536], entry[256], key[160];
+  FILE *f = _wfopen(path, L"rb");
+  size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
+  if (f) fclose(f);
+  text[n] = 0;
+  // The entry as written: "  Game: mode" (quoted when needed, like yamlPut).
+  bool quote = strpbrk(game, ":#'\"[]{},&*!|>%@`") || game[0] == '-' || game[0] == ' ' || !game[0];
+  if (quote) {
+    size_t o = 0;
+    key[o++] = '"';
+    for (const char *c = game; *c && o < sizeof key - 3; c++) {
+      if (*c == '"' || *c == '\\') key[o++] = '\\';
+      key[o++] = *c;
+    }
+    key[o++] = '"';
+    key[o] = 0;
+  } else {
+    snprintf(key, sizeof key, "%s", game);
+  }
+  snprintf(entry, sizeof entry, "  %s: %s", key, kModeNames[mode]);
+  char *section = NULL;
+  for (char *l = text; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL)
+    if (!strncmp(l, "steamGameModes:", 15)) { section = l; break; }
+  if (!section) { settingsWrite(); return; }
+  char *start = NULL, *end = NULL;  // the part of the file to replace
+  char *after = strchr(section, '\n');
+  after = after ? after + 1 : section + strlen(section);
+  char *v = section + 15;
+  while (*v == ' ' || *v == '\t') v++;
+  bool newline = false;
+  if (*v == '{') {  // steamGameModes: {}  ->  steamGameModes:\n  Game: mode
+    start = section + 15;
+    end = after;
+    newline = true;
+  } else {
+    char *last = after;  // after the last entry
+    for (char *l = after; l && *l == ' ';) {
+      char *next = strchr(l, '\n');
+      next = next ? next + 1 : l + strlen(l);
+      char line[512], *k, *val, name[160];
+      snprintf(line, sizeof line, "%.*s", (int)(next - l), l);
+      line[strcspn(line, "\r\n")] = 0;
+      char *content = yamlTrim(line);
+      if (content[0] == '-') content = yamlTrim(content + 1);
+      if (content[0] != '#' && yamlSplit(content, &k, &val) && yamlScalar(k, name, sizeof name) && !_stricmp(name, game)) {
+        start = l;  // this game's line
+        end = next;
+        break;
+      }
+      last = next;
+      l = next;
+    }
+    if (!start) start = end = last;
+  }
+  f = _wfopen(path, L"wb");
+  if (!f) return;
+  fwrite(text, 1, (size_t)(start - text), f);
+  fprintf(f, "%s%s\n", newline ? "\n" : "", entry);
+  fputs(end, f);
+  fclose(f);
+  markOwnWrite(path);
+}
+
 // Adds a setting (with its explanation) to the file without touching the rest: before
 // the line starting with "before", or at the end.
 static void settingsInsertLine(const char *help, const char *line, const char *before) {
   wchar_t path[MAX_PATH];
   if (!settingsPath(path)) return;
-  static char text[8192];
+  static char text[65536];
   FILE *f = _wfopen(path, L"rb");
   size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
   if (f) fclose(f);
@@ -3542,7 +3656,7 @@ static void settingsInsertLine(const char *help, const char *line, const char *b
 static void settingsRemoveLine(const char *name, const char *help) {
   wchar_t path[MAX_PATH];
   if (!settingsPath(path)) return;
-  static char text[8192];
+  static char text[65536];
   FILE *f = _wfopen(path, L"rb");
   size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
   if (f) fclose(f);
@@ -3594,12 +3708,12 @@ static void settingsApply(Settings *st, bool userEdit) {
   titleBarsUpdate();
   if (!MultiByteToWideChar(CP_UTF8, 0, st->iconFolder, -1, gIconSetting, MAX_PATH)) gIconSetting[0] = 0;
   iconsUpdate();
-  bool steamChanged = st->steamModes != gSteamModes || st->balancedCount != gBalancedCount;
-  for (int i = 0; i < st->balancedCount; i++) {
-    if (i >= gBalancedCount || strcmp(gBalanced[i], st->balanced[i])) steamChanged = true;
-    memcpy(gBalanced[i], st->balanced[i], 128);
+  bool steamChanged = st->steamModes != gSteamModes;
+  for (int i = 0; i < st->gameModeCount; i++) {
+    memcpy(gGameNames[i], st->gameNames[i], 128);
+    gGameModes[i] = st->gameModes[i];
   }
-  gBalancedCount = st->balancedCount;
+  gGameModeCount = st->gameModeCount;
   gSteamModes = st->steamModes;
   if (steamChanged) steamUpdate();
   LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
@@ -3610,7 +3724,7 @@ static void settingsApply(Settings *st, bool userEdit) {
   // Settings added since: insert just those, keeping the user's file (and comments) as is.
   if ((st->found & FOUND_SPEED) && !(st->found & FOUND_OBSOLETE)) settingsRemoveLine("threeFingerDragSpeed", kHelpSpeedOld);
   int missing = FOUND_ALL & ~st->found;
-  if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | FOUND_STEAM | FOUND_BALANCED))) {
+  if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | FOUND_STEAM | FOUND_GAMEMODES))) {
     if (missing & FOUND_UPDATES)
       settingsInsertLine(kHelpUpdates, "checkForUpdatesOnStart: true", "# Some touchpads briefly report");
     if (missing & FOUND_JUMP)
@@ -3621,8 +3735,8 @@ static void settingsApply(Settings *st, bool userEdit) {
       settingsInsertLine(kHelpIcons, "appIconsFolder: \"\"", "# Key remaps");
     if (missing & FOUND_STEAM)
       settingsInsertLine(kHelpSteam, "steamChangesGHelperModes: true", "# Key remaps");
-    if (missing & FOUND_BALANCED)
-      settingsInsertLine(kHelpBalanced, "balancedModeGames: []", "# Key remaps");
+    if (missing & FOUND_GAMEMODES)
+      settingsInsertLine(kHelpGameModes, "steamGameModes: {}", "# Key remaps");
   } else if (missing || (st->found & FOUND_OBSOLETE)) {
     settingsWrite();
   }
@@ -3674,7 +3788,7 @@ static size_t readSmallFile(const wchar_t *path, char *text, size_t size) {
 // settings.json (versions up to 1.8). userEdit: the user saved it.
 static void settingsLoad(bool userEdit) {
   static Settings st;  // big (the remap list): not on the stack
-  static char text[8192];
+  static char text[65536];
   wchar_t path[MAX_PATH], json[MAX_PATH];
   if (!settingsPath(path)) return;
   WIN32_FILE_ATTRIBUTE_DATA a;

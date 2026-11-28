@@ -155,20 +155,24 @@ G-Helper's modes:
 - **GPU:** opening a Steam window (library, store, Big Picture) turns the GPU on
   (G-Helper's Standard mode) if it's in Eco, so it's ready before you start a game. When
   Steam's windows are closed (or closed to the tray) and no game is running, it goes back
-  to Eco after 10 seconds. A GPU in Optimized or Ultimate mode is left alone.
-- **Performance mode:** a running Steam game gets **turbo**, or **balanced** if it's listed
-  in `balancedModeGames`. When it ends, the mode you had before comes back.
-- **Your own changes win:** if you change the GPU or performance mode in G-Helper
-  meanwhile, Win-Helper leaves it as you set it.
+  to Eco after 5 seconds. A GPU in Optimized or Ultimate mode is left alone, and so is a
+  GPU you switched yourself meanwhile.
+- **Performance mode:** a running Steam game gets **turbo**, or the mode it has in
+  `steamGameModes`. When it ends, the mode you had before comes back.
+- **Per-game modes are learned:** switch G-Helper to another mode while a game is running,
+  and that mode is remembered for the game (in `steamGameModes`) and used from then on.
 
 ```yaml
 steamChangesGHelperModes: true
-balancedModeGames:
-  - "Total War: SHOGUN 2"
+steamGameModes:
+  "Total War: SHOGUN 2": balanced
 ```
 
-- Games are listed by their name in Steam (in quotes if it contains a `:`) or their Steam
-  app ID. [Debug mode](#debug-mode) logs both when a game starts.
+- `steamGameModes` can also be edited by hand: the game's name in Steam (in quotes if it
+  contains a `:`) or its Steam app ID, then `silent`, `balanced`, `turbo`, `custom1` or
+  `custom2`. Delete a line to make that game use turbo again. [Debug mode](#debug-mode) logs
+  each game's name and ID when it starts. (Version 1.33's `balancedModeGames` is converted
+  to `balanced` entries here.)
 - `steamChangesGHelperModes: false` turns all of this off. Without G-Helper running, it
   does nothing.
 - How it works: Win-Helper presses G-Helper's own hotkeys (Ctrl+Shift+Alt+F14…F20, or
@@ -210,7 +214,7 @@ threeFingerDragJumpThreshold: 0
 titleBarColors: {}
 appIconsFolder: ""
 steamChangesGHelperModes: true
-balancedModeGames: []
+steamGameModes: {}
 keyRemaps:
   Ctrl+D: Delete
   # ... the other key remaps
@@ -227,7 +231,7 @@ The file starts with a comment explaining every setting. (Versions up to 1.8 use
 | `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
 | `titleBarColors` | Apps whose title bar gets a color, see [Title bar colors](#title-bar-colors). `{}` (the default) means none |
 | `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
-| `balancedModeGames` | Steam games that get balanced instead of turbo. `[]` (the default) means none |
+| `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
 | `appIconsFolder` | Folder with replacement app icons, see [App icons](#app-icons). `""` (the default) means `%APPDATA%\Win-Helper\icons`. Environment variables like `%USERPROFILE%` work |
 | `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
 
