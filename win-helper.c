@@ -133,6 +133,7 @@
 #define TIMER_STEAM_WINDOWS 8
 #define TIMER_BACKLIGHT 9
 #define TIMER_GAMEPADS 10
+#define TIMER_APPBAR 11
 #define TIMER_UPDATE_CHECK 5
 #define UPDATE_CHECK_DELAY_MS 30000  // after starting: give the network time to come up after login
 #define TASK_NAME L"Win-Helper"
@@ -2983,7 +2984,13 @@ static void videoUpdate(void) {
     if (t) CloseHandle(t);
   }
   APPBARDATA abd = { .cbSize = sizeof abd, .hWnd = gWnd, .uCallbackMessage = WM_APPBAR_NOTIFY };
-  if (gVideoBacklight && !gAppBar) gAppBar = SHAppBarMessage(ABM_NEW, &abd) != 0;  // for ABN_FULLSCREENAPP
+  if (gVideoBacklight && !gAppBar) {  // for ABN_FULLSCREENAPP
+    gAppBar = SHAppBarMessage(ABM_NEW, &abd) != 0;
+    // Right after logging in, the taskbar may not be there yet: try again until it is.
+    if (gAppBar) KillTimer(gWnd, TIMER_APPBAR);
+    else SetTimer(gWnd, TIMER_APPBAR, 5000, NULL);
+    LOG("video: fullscreen notifications %s\n", gAppBar ? "on" : "not available yet");
+  }
   if (!gVideoBacklight && gAppBar) { SHAppBarMessage(ABM_REMOVE, &abd); gAppBar = false; }
   windowWatchUpdate();
   videoEvaluate();
@@ -4374,6 +4381,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_SETTINGS) { KillTimer(w, TIMER_SETTINGS); settingsLoad(true); return 0; }
       if (wp == TIMER_ICONS) { KillTimer(w, TIMER_ICONS); iconsLoad(); return 0; }
       if (wp == TIMER_STEAM_ECO) { steamEcoTimer(); return 0; }
+      if (wp == TIMER_APPBAR) { KillTimer(w, TIMER_APPBAR); videoUpdate(); return 0; }
       if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); return 0; }
       if (wp == TIMER_BACKLIGHT) { KillTimer(w, TIMER_BACKLIGHT); if (gBacklightOff) backlightSet(0); return 0; }
       if (wp == TIMER_STEAM_WINDOWS) { KillTimer(w, TIMER_STEAM_WINDOWS); steamRecheck(); return 0; }
@@ -4422,7 +4430,12 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       PostQuitMessage(0);
       return 0;
     default:
-      if (msg == gTaskbarCreated && gTaskbarCreated) { trayAdd(); return 0; }  // Explorer restarted
+      if (msg == gTaskbarCreated && gTaskbarCreated) {  // Explorer restarted
+        trayAdd();
+        gAppBar = false;  // its app bars are gone too
+        videoUpdate();
+        return 0;
+      }
       if (msg == gQuitMsg && gQuitMsg) {  // a newer copy is being installed
         quit();
         return 0;
@@ -4504,6 +4517,7 @@ static int run(void) {
 
   // When running elevated, let the (non-elevated) taskbar reach us.
   ChangeWindowMessageFilterEx(gWnd, WM_TRAY, MSGFLT_ALLOW, NULL);
+  ChangeWindowMessageFilterEx(gWnd, WM_APPBAR_NOTIFY, MSGFLT_ALLOW, NULL);  // from Explorer, which isn't elevated
   ChangeWindowMessageFilterEx(gWnd, gTaskbarCreated, MSGFLT_ALLOW, NULL);
   ChangeWindowMessageFilterEx(gWnd, WM_COMMAND, MSGFLT_ALLOW, NULL);
   ChangeWindowMessageFilterEx(gWnd, gQuitMsg, MSGFLT_ALLOW, NULL);
