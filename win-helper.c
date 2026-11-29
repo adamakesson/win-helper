@@ -153,7 +153,8 @@
 #define WM_DEBUG_ESCAPE (WM_APP + 6)
 #define WM_APPBAR_NOTIFY (WM_APP + 8)  // Explorer: a fullscreen app opened or closed
 #define WM_VIDEO_PLAYING (WM_APP + 9)  // from the media session thread: wParam playing, lParam the window
-#define WM_SEND_COMBO (WM_APP + 7)  // to the remap thread: wParam key, lParam KM_* modifiers
+#define WM_SEND_COMBO (WM_APP + 7)
+#define WM_WATCH_UPDATE (WM_APP + 10)  // update the window notifications (not from inside one of them)  // to the remap thread: wParam key, lParam KM_* modifiers
 #define UPDATE_API L"https://api.github.com/repos/adamakesson/win-helper/releases/latest"
 
 // speed-curve learning
@@ -2434,7 +2435,12 @@ static void gHelperSetGpu(const GHelperConfig *c, int gpu) {
 
 // G-Helper running, with its hotkeys on, and its config read: ready to switch.
 static bool gHelperReady(GHelperConfig *c) {
-  if (!gSteamModes || !gHelperRunning() || !gHelperConfigRead(c)) return false;
+  if (!gSteamModes) return false;
+  if (!gHelperRunning()) {  // not noticed starting? Look once more before giving up
+    if (!gHelperFind()) { LOG("G-Helper: not running, nothing switched\n"); return false; }
+    PostMessageW(gWnd, WM_WATCH_UPDATE, 0, 0);
+  }
+  if (!gHelperConfigRead(c)) { LOG("G-Helper: couldn't read its config.json\n"); return false; }
   if (gHelperInt(c, "skip_hotkeys", 0) == 1) {
     LOG("G-Helper: its hotkeys are turned off\n");
     if (!gHotkeysOffNoted) {
@@ -2471,12 +2477,18 @@ static bool pluggedIn(void) {
 // here (from Eco) when it is; back to Eco 5 seconds after it isn't, once no game is
 // running (switching the GPU off under a game can crash it).
 static void steamGpuUpdate(void) {
-  bool want = gSteamOpen && pluggedIn();
+  bool plugged = pluggedIn(), want = gSteamOpen && plugged;
+  if (gSteamOpen && !plugged && !gGpuOnByUs && gSteamModes) LOG("G-Helper: on battery, GPU left in Eco\n");
   if (want && !gGpuOnByUs) {
     GHelperConfig *c = malloc(sizeof *c);
-    if (c && gHelperReady(c) && gHelperInt(c, "gpu_mode", -1) == GH_GPU_ECO && gHelperInt(c, "gpu_auto", 0) != 1) {
-      gHelperSetGpu(c, GH_GPU_STANDARD);
-      gGpuOnByUs = true;
+    if (c && gHelperReady(c)) {
+      int gpu = gHelperInt(c, "gpu_mode", -1), autoGpu = gHelperInt(c, "gpu_auto", 0);
+      if (gpu == GH_GPU_ECO && autoGpu != 1) {
+        gHelperSetGpu(c, GH_GPU_STANDARD);
+        gGpuOnByUs = true;
+      } else {
+        LOG("G-Helper: GPU %s, left as it is\n", autoGpu == 1 ? "in Optimized mode" : gpu == GH_GPU_STANDARD ? "already on" : "not in Eco");
+      }
     }
     free(c);
   }
@@ -2710,7 +2722,7 @@ static void steamUpdate(void) {
 // this was turned on: catch up after a moment, once its hotkeys are registered.
 static void gHelperStarted(void) {
   if (!gSteamModes || !gHelperFind()) return;
-  windowWatchUpdate();  // no need to watch for it starting any more
+  PostMessageW(gWnd, WM_WATCH_UPDATE, 0, 0);  // no need to watch for it starting any more (called from a notification)
   SetTimer(gWnd, TIMER_GHELPER_UP, 3000, NULL);
 }
 
@@ -3377,6 +3389,8 @@ static void logState(void) {
   logRegString("Windows version", L"DisplayVersion");
   logRegString("Windows build", L"CurrentBuild");
   LOG("check for updates on start: %s\n", gCheckUpdates ? "on" : "off");
+  LOG("power: %s; G-Helper: %s; Steam window open: %s; Steam game: %lu\n", pluggedIn() ? "plugged in" : "on battery",
+      gHelperRunning() ? "running" : "not seen running", gSteamOpen ? "yes" : "no", gSteamGame);
   LOG("admin rights: %s, installed copy: %s, run at startup: %s\n", isElevated() ? "yes" : "no",
       isInstalledCopy() ? "yes" : "no", gRunAtStartup ? "on" : "off");
   LOG("pointer settings: touchpad cursor speed %d, mouse speed %d, enhance precision %d\n",
@@ -4449,6 +4463,9 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_VIDEO_PLAYING:
       videoPlayingChanged(wp != 0, (HWND)lp);
+      return 0;
+    case WM_WATCH_UPDATE:
+      windowWatchUpdate();
       return 0;
     case WM_DEBUG_ESCAPE:
       if (gDebugOn) debugFinish();
