@@ -134,6 +134,7 @@
 #define TIMER_BACKLIGHT 9
 #define TIMER_GAMEPADS 10
 #define TIMER_APPBAR 11
+#define TIMER_GHELPER_UP 12
 #define TIMER_UPDATE_CHECK 5
 #define UPDATE_CHECK_DELAY_MS 30000  // after starting: give the network time to come up after login
 #define TASK_NAME L"Win-Helper"
@@ -147,7 +148,6 @@
 #define ID_SETTINGS 104
 #define ID_UPDATE 105
 #define ID_AUTOUPDATE 107
-#define ID_RESET 108
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Win-Helper"
 #define WM_UPDATE_RESULT (WM_APP + 5)
 #define WM_DEBUG_ESCAPE (WM_APP + 6)
@@ -174,7 +174,6 @@ static void debugLog(const char *fmt, ...);
 static void debugStart(void);
 static void debugFinish(void);
 static void settingsEdit(void);
-static void settingsReset(void);
 static void settingsLoad(bool userEdit);
 static void settingsWrite(void);
 static void settingsSetBool(const char *name, bool value);
@@ -1391,7 +1390,6 @@ static void showTrayMenu(void) {
   AppendMenuW(menu, MF_STRING | (gCheckUpdates ? MF_CHECKED : 0), ID_AUTOUPDATE, L"Check for updates on start");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit settings");
-  AppendMenuW(menu, MF_STRING, ID_RESET, L"Reset settings...");
   AppendMenuW(menu, MF_STRING | (gUpdateBusy ? MF_GRAYED : 0), ID_UPDATE,
               gPendingTag[0] ? install : gUpdateBusy ? L"Checking for updates..." : L"Check for updates");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -1413,7 +1411,6 @@ static void showTrayMenu(void) {
     settingsSetBool("checkForUpdatesOnStart", gCheckUpdates);
   }
   if (cmd == ID_SETTINGS) settingsEdit();
-  if (cmd == ID_RESET) settingsReset();
   if (cmd == ID_UPDATE) { if (gPendingTag[0]) updateInstallPending(); else updateCheck(false); }
   if (cmd == ID_DEBUG) { if (gDebugOn) debugFinish(); else debugStart(); }
   if (cmd == ID_QUIT) quit();
@@ -2344,15 +2341,23 @@ typedef struct {
   char text[32768];
 } GHelperConfig;
 
-static bool gHelperRunning(void) {
+// G-Helper's process while it runs (signaled when it exits), found at startup and when one
+// of its windows is created.
+static HANDLE gGHelperProcess;
+
+static bool gHelperRunning(void) { return gGHelperProcess != NULL; }
+
+// Looks for a running G-Helper. Returns true if one is (newly or already) known.
+static bool gHelperFind(void) {
+  if (gGHelperProcess) return true;
   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snap == INVALID_HANDLE_VALUE) return false;
   PROCESSENTRY32W pe = { .dwSize = sizeof pe };
-  bool found = false;
-  for (BOOL ok = Process32FirstW(snap, &pe); ok && !found; ok = Process32NextW(snap, &pe))
-    found = !_wcsicmp(pe.szExeFile, L"GHelper.exe");
+  for (BOOL ok = Process32FirstW(snap, &pe); ok && !gGHelperProcess; ok = Process32NextW(snap, &pe))
+    if (!_wcsicmp(pe.szExeFile, L"GHelper.exe")) gGHelperProcess = OpenProcess(SYNCHRONIZE, FALSE, pe.th32ProcessID);
   CloseHandle(snap);
-  return found;
+  if (gGHelperProcess) LOG("G-Helper: running\n");
+  return gGHelperProcess != NULL;
 }
 
 static bool gHelperConfigRead(GHelperConfig *c) {
@@ -2601,6 +2606,21 @@ static int steamGameEntry(DWORD id, const char *name) {
 
 static void gamepadBacklightEvaluate(void);
 
+// The running game's performance mode (when it starts, or when G-Helper starts during it).
+static void steamGameSetMode(void) {
+  if (!gSteamGame) return;
+  GHelperConfig *c = malloc(sizeof *c);
+  if (c && gHelperReady(c)) {
+    int e = steamGameEntry(gSteamGame, gSteamGameKey);
+    int target = e >= 0 ? gGameModes[e] : GH_TURBO;
+    int now = gHelperInt(c, "performance_mode", -1);
+    if (gPerfSaved < 0) gPerfSaved = now;  // not again for a next game
+    if (gPerfSaved >= 0 && now != target) gHelperSetMode(c, target);
+    gPerfSet = target;
+  }
+  free(c);
+}
+
 static void steamGameChanged(DWORD id) {
   if (id == gSteamGame) return;
   DWORD before = gSteamGame;
@@ -2633,16 +2653,7 @@ static void steamGameChanged(DWORD id) {
     if (name[0]) snprintf(gSteamGameKey, sizeof gSteamGameKey, "%s", name);
     else snprintf(gSteamGameKey, sizeof gSteamGameKey, "%lu", id);
     LOG("Steam game started: \"%s\" (app ID %lu)\n", name, id);
-    GHelperConfig *c = malloc(sizeof *c);
-    if (c && gHelperReady(c)) {
-      int e = steamGameEntry(id, name);
-      int target = e >= 0 ? gGameModes[e] : GH_TURBO;
-      int now = gHelperInt(c, "performance_mode", -1);
-      if (gPerfSaved < 0) gPerfSaved = now;  // not again for a next game
-      if (gPerfSaved >= 0 && now != target) gHelperSetMode(c, target);
-      gPerfSet = target;
-    }
-    free(c);
+    steamGameSetMode();
   }
   if (!id) gSteamGameDir[0] = 0;
   steamEcoCheck();
@@ -2667,6 +2678,8 @@ static void steamKeyChanged(void) {
   steamGameChanged(steamRunningGame());  // its G-Helper part only with steamChangesGHelperModes
 }
 
+static void gHelperCatchUp(void);
+
 // After loading settings, and at startup. Main thread of the running copy only.
 static void steamUpdate(void) {
   if (!gWnd) return;
@@ -2687,6 +2700,37 @@ static void steamUpdate(void) {
     steamRecheck();
   }
   steamGameChanged(steamRunningGame());  // the running game is followed for the gamepad backlight too
+  if (gSteamModes && gHelperFind()) {  // already running
+    windowWatchUpdate();
+    gHelperCatchUp();
+  }
+}
+
+// G-Helper started (a window of it was created; found here) or was already running when
+// this was turned on: catch up after a moment, once its hotkeys are registered.
+static void gHelperStarted(void) {
+  if (!gSteamModes || !gHelperFind()) return;
+  windowWatchUpdate();  // no need to watch for it starting any more
+  SetTimer(gWnd, TIMER_GHELPER_UP, 3000, NULL);
+}
+
+static void gHelperCatchUp(void) {
+  KillTimer(gWnd, TIMER_GHELPER_UP);
+  if (!gHelperRunning()) return;
+  steamGpuUpdate();                     // Steam open and plugged in: GPU on
+  if (gPerfSaved < 0) steamGameSetMode();  // a game running: its mode
+}
+
+// G-Helper's process ended (from the main loop).
+static void gHelperExited(void) {
+  CloseHandle(gGHelperProcess);
+  gGHelperProcess = NULL;
+  LOG("G-Helper: quit\n");
+  // Nothing it was told to do can be undone without it: start over when it's back.
+  KillTimer(gWnd, TIMER_STEAM_ECO);
+  gGpuOnByUs = false;
+  gPerfSaved = gPerfSet = -1;
+  windowWatchUpdate();  // watch for it starting again
 }
 
 // ---------------------------------------------------------------- keyboard backlight and fullscreen video
@@ -3124,6 +3168,11 @@ static void tbApply(HWND w, COLORREF color) {
 static void CALLBACK tbEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG child, DWORD thread, DWORD time) {
   (void)h; (void)thread; (void)time;
   if (!w || obj != OBJID_WINDOW || child != CHILDID_SELF) return;
+  if (ev == EVENT_OBJECT_CREATE) {  // only hooked while G-Helper isn't running
+    wchar_t exe[64];
+    if (!gGHelperProcess && GetAncestor(w, GA_ROOT) == w && windowExe(w, exe) && !_wcsicmp(exe, L"GHelper.exe")) gHelperStarted();
+    return;
+  }
   if (ev != EVENT_OBJECT_SHOW) { steamWindowEvent(ev, w); return; }
   steamWindowEvent(ev, w);
   wchar_t exe[64];
@@ -3148,12 +3197,14 @@ static BOOL CALLBACK tbEnum(HWND w, LPARAM lp) {
 // colors and icons, and the foreground window for icons an app has put back.
 static void windowWatchUpdate(void) {
   // Shown windows; with Steam on, also hidden and closed ones (to notice Steam closing).
-  int want = gSteamModes ? 2 : gTbAppCount || gIconCount ? 1 : 0;
+  // And while G-Helper isn't running, created ones (to notice it starting).
+  int want = gSteamModes ? (gGHelperProcess ? 2 : 3) : gTbAppCount || gIconCount ? 1 : 0;
   static int have;
   if (want != have && gTbHook) { UnhookWinEvent(gTbHook); gTbHook = NULL; }
   if (want && !gTbHook)
-    gTbHook = SetWinEventHook(want == 2 ? EVENT_OBJECT_DESTROY : EVENT_OBJECT_SHOW, want == 2 ? EVENT_OBJECT_HIDE : EVENT_OBJECT_SHOW,
-                              NULL, tbEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    gTbHook = SetWinEventHook(want == 3 ? EVENT_OBJECT_CREATE : want == 2 ? EVENT_OBJECT_DESTROY : EVENT_OBJECT_SHOW,
+                              want >= 2 ? EVENT_OBJECT_HIDE : EVENT_OBJECT_SHOW, NULL, tbEvent, 0, 0,
+                              WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
   have = gTbHook ? want : 0;
   bool fg = gIconCount || gVideoBacklight || gGamepadBacklight;
   if (fg && !gFgHook)
@@ -4012,20 +4063,6 @@ static void settingsDefaults(Settings *st) {
   st->jump = 0;  // off: only some touchpads need it
 }
 
-// Tray menu > Reset settings: after confirming, settings.yaml is rewritten with every
-// setting at its default (the learned pointer speed is kept).
-static void settingsReset(void) {
-  if (MessageBoxW(NULL,
-        L"Reset all Win-Helper settings to their defaults?\n\n"
-        L"This rewrites settings.yaml, including your key remaps and title bar colors. "
-        L"The learned pointer speed is kept.",
-        L"Reset Win-Helper settings", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDYES)
-    return;
-  static Settings st;
-  settingsDefaults(&st);  // found = 0: everything at its default, and the file rewritten
-  settingsApply(&st, true);
-  trayNotify(L"Win-Helper settings reset", L"All settings are back to their defaults.");
-}
 
 static size_t readSmallFile(const wchar_t *path, char *text, size_t size) {
   FILE *f = _wfopen(path, L"rb");
@@ -4381,6 +4418,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_SETTINGS) { KillTimer(w, TIMER_SETTINGS); settingsLoad(true); return 0; }
       if (wp == TIMER_ICONS) { KillTimer(w, TIMER_ICONS); iconsLoad(); return 0; }
       if (wp == TIMER_STEAM_ECO) { steamEcoTimer(); return 0; }
+      if (wp == TIMER_GHELPER_UP) { gHelperCatchUp(); return 0; }
       if (wp == TIMER_APPBAR) { KillTimer(w, TIMER_APPBAR); videoUpdate(); return 0; }
       if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); return 0; }
       if (wp == TIMER_BACKLIGHT) { KillTimer(w, TIMER_BACKLIGHT); if (gBacklightOff) backlightSet(0); return 0; }
@@ -4563,16 +4601,21 @@ static int run(void) {
 
   MSG m;
   for (bool running = true; running;) {
-    HANDLE watch[3];
+    HANDLE watch[4];
     DWORD handles = 0;
-    int settingsAt = -1, iconsAt = -1, steamAt = -1;
+    int settingsAt = -1, iconsAt = -1, steamAt = -1, gHelperAt = -1;
     if (gSettingsWatch != INVALID_HANDLE_VALUE) { settingsAt = handles; watch[handles++] = gSettingsWatch; }
     if (gIconWatch != INVALID_HANDLE_VALUE) { iconsAt = handles; watch[handles++] = gIconWatch; }
     if (gSteamKeyEvent) { steamAt = handles; watch[handles++] = gSteamKeyEvent; }
+    if (gGHelperProcess) { gHelperAt = handles; watch[handles++] = gGHelperProcess; }
     DWORD r = MsgWaitForMultipleObjects(handles, watch, FALSE, INFINITE, QS_ALLINPUT);
     if (settingsAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)settingsAt) {  // something in %APPDATA%\Win-Helper changed:
       SetTimer(gWnd, TIMER_SETTINGS, 150, NULL);  // look once the editor has finished writing
       FindNextChangeNotification(gSettingsWatch);
+      continue;
+    }
+    if (gHelperAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)gHelperAt) {  // G-Helper quit
+      gHelperExited();
       continue;
     }
     if (steamAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)steamAt) {  // Steam's registry key: a game started or ended?

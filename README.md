@@ -177,7 +177,8 @@ steamGameModes:
   each game's name and ID when it starts. (Version 1.33's `balancedModeGames` is converted
   to `balanced` entries here.)
 - `steamChangesGHelperModes: false` turns all of this off. Without G-Helper running, it
-  does nothing.
+  does nothing. When G-Helper starts (or restarts) while Steam is open or a game is running,
+  Win-Helper catches up: GPU on, and the game's mode.
 - How it works: Win-Helper presses G-Helper's own hotkeys (Ctrl+Shift+Alt+F14…F20, or
   whatever you've set in G-Helper) and reads the current modes from G-Helper's settings
   file. It sees Steam's windows and the running game (which Steam records in the
@@ -239,8 +240,6 @@ Built for Windows 10/11 with a Precision Touchpad.
 Tray icon → **Edit settings** opens `%APPDATA%\Win-Helper\settings.yaml`. Changes apply as
 soon as you save; a notification confirms them, or says what's wrong with the file. The
 startup and update options can also be switched from the tray menu, which updates the file.
-**Reset settings…** puts every setting back to its default, after asking (the learned
-pointer speed is kept).
 
 ```yaml
 runAtStartup: true
