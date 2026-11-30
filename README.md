@@ -26,7 +26,7 @@ Small Windows background app with a set of tweaks for a Windows laptop:
 - **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
   (see [Keyboard backlight](#keyboard-backlight)).
 - **Steam and G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on
-  (when plugged in) and games run in turbo (see [Steam and G-Helper](#steam-and-g-helper)).
+  (on the power brick) and games run in turbo (see [Steam and G-Helper](#steam-and-g-helper)).
 
 ## Three-finger drag
 
@@ -153,13 +153,15 @@ app's icon: `Plex.ico` or `Plex.png` replaces the icon of `Plex.exe`. The folder
 On ASUS laptops with [G-Helper](https://github.com/seerge/g-helper) running, Steam changes
 G-Helper's modes:
 
-- **GPU:** while plugged in, opening a Steam window (library, store, Big Picture) turns
-  the GPU on (G-Helper's Standard mode) if it's in Eco, so it's ready before you start a
-  game. Plugging in with Steam open turns it on too. When Steam's windows are closed (or
-  closed to the tray), or you unplug, and no game is running, it goes back to Eco after 5
-  seconds; unplugging during a game waits until the game has ended. On battery the GPU
-  stays in Eco. A GPU in Optimized or Ultimate mode is left alone, and so is a
-  GPU you switched yourself meanwhile.
+- **GPU:** while the laptop runs on its power brick, opening a Steam window (library,
+  store, Big Picture) turns the GPU on (G-Helper's Standard mode) if it's in Eco, so it's
+  ready before you start a game. Plugging the brick in with Steam open turns it on too.
+  When Steam's windows are closed (or closed to the tray), or you unplug or switch to a
+  USB-C charger, and no game is running, it goes back to Eco after 5 seconds; during a
+  game that waits until the game has ended. On battery or USB-C power (which usually
+  can't keep up with the GPU, on ASUS laptops that report the charger type) the GPU stays
+  in Eco. A GPU in Optimized or Ultimate mode is left alone, and so is a GPU you switched
+  yourself meanwhile.
 - **Performance mode:** a running Steam game gets **turbo**, or the mode it has in
   `steamGameModes`. When it ends, the mode you had before comes back.
 - **Per-game modes are learned:** switch G-Helper to another mode while a game is running,
@@ -266,7 +268,7 @@ The file has a comment above every setting explaining it.
 | `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
 | `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
 | `titleBarColors` | Apps whose title bar gets a color, see [Title bar colors](#title-bar-colors). `{}` (the default) means none |
-| `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (when plugged in) and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
+| `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (on the power brick) and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
 | `turnKeyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
 | `turnKeyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |

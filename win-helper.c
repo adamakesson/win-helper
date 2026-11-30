@@ -2301,7 +2301,7 @@ static void iconsUpdate(void) {
 // "steamChangesGHelperModes": while G-Helper (the ASUS laptop app) is running, Steam
 // changes its modes, by sending G-Helper's own hotkeys (see its InputDispatcher.cs):
 // - a Steam window opening turns the GPU on (Standard) if it was in Eco, so it's ready
-//   before a game starts, while plugged in; with Steam's windows closed (or on battery)
+//   before a game starts, on the power brick; with Steam's windows closed (or on battery or USB-C)
 //   and no game running it goes back to Eco after 5 seconds, if it's still on;
 // - a running Steam game gets turbo, or its mode in "steamGameModes", and the mode from
 //   before comes back when it ends. A mode switched to during a game is remembered for
@@ -2473,12 +2473,33 @@ static bool pluggedIn(void) {
   return !GetSystemPowerStatus(&ps) || ps.ACLineStatus != 0;  // 1 plugged in, 255 unknown: as plugged in
 }
 
-// The GPU is wanted while a Steam window is open and the laptop is plugged in. Turned on
+// Charging through USB-C rather than the barrel connector (the power brick)? ASUS reports
+// the charger type through its ACPI driver (G-Helper: Program.ReadPowerSource): bit 0 the
+// barrel connector, bit 1 USB-C. Not ASUS, or unknown: false.
+static bool onUsbC(void) {
+  HANDLE h = CreateFileW(L"\\\\.\\ATKACPI", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                         OPEN_EXISTING, 0, NULL);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  DWORD in[4] = { 0x53545344 /* DSTS */, 8, 0x0012006C /* charger mode */, 0 }, out[4] = { 0 }, got = 0;
+  BOOL ok = DeviceIoControl(h, 0x0022240C, in, sizeof in, out, sizeof out, &got, NULL);
+  CloseHandle(h);
+  int mode = ok ? (int)out[0] - 65536 : 0;
+  return mode > 0 && !(mode & 1);
+}
+
+// Power the GPU may be turned on with: the power brick, not USB-C or the battery.
+static bool brickPower(void) {
+  return pluggedIn() && !onUsbC();
+}
+
+// The GPU is wanted while a Steam window is open and the laptop runs on its power brick
+// (not USB-C, which usually can't keep up, or the battery). Turned on
 // here (from Eco) when it is; back to Eco 5 seconds after it isn't, once no game is
 // running (switching the GPU off under a game can crash it).
 static void steamGpuUpdate(void) {
-  bool plugged = pluggedIn(), want = gSteamOpen && plugged;
-  if (gSteamOpen && !plugged && !gGpuOnByUs && gSteamModes) LOG("G-Helper: on battery, GPU left in Eco\n");
+  bool plugged = pluggedIn(), brick = plugged && !onUsbC(), want = gSteamOpen && brick;
+  if (gSteamOpen && !brick && !gGpuOnByUs && gSteamModes)
+    LOG("G-Helper: %s, GPU left in Eco\n", plugged ? "on USB-C power" : "on battery");
   if (want && !gGpuOnByUs) {
     GHelperConfig *c = malloc(sizeof *c);
     if (c && gHelperReady(c)) {
@@ -2500,7 +2521,7 @@ static void steamEcoCheck(void) { steamGpuUpdate(); }
 
 static void steamEcoTimer(void) {
   KillTimer(gWnd, TIMER_STEAM_ECO);
-  if (!gGpuOnByUs || (gSteamOpen && pluggedIn()) || gSteamGame) return;
+  if (!gGpuOnByUs || (gSteamOpen && brickPower()) || gSteamGame) return;
   gGpuOnByUs = false;
   GHelperConfig *c = malloc(sizeof *c);
   if (c && gHelperReady(c) && gHelperInt(c, "gpu_mode", -1) == GH_GPU_STANDARD && gHelperInt(c, "gpu_auto", 0) != 1)
@@ -2512,7 +2533,7 @@ static void steamEcoTimer(void) {
 // Plugged in or unplugged (WM_POWERBROADCAST).
 static void steamPowerChanged(void) {
   if (!gSteamModes || !gWnd) return;
-  LOG("power: %s\n", pluggedIn() ? "plugged in" : "on battery");
+  LOG("power: %s\n", !pluggedIn() ? "on battery" : onUsbC() ? "USB-C" : "power brick");
   steamGpuUpdate();
 }
 
@@ -3389,7 +3410,8 @@ static void logState(void) {
   logRegString("Windows version", L"DisplayVersion");
   logRegString("Windows build", L"CurrentBuild");
   LOG("check for updates on start: %s\n", gCheckUpdates ? "on" : "off");
-  LOG("power: %s; G-Helper: %s; Steam window open: %s; Steam game: %lu\n", pluggedIn() ? "plugged in" : "on battery",
+  LOG("power: %s; G-Helper: %s; Steam window open: %s; Steam game: %lu\n",
+      !pluggedIn() ? "on battery" : onUsbC() ? "USB-C" : "power brick",
       gHelperRunning() ? "running" : "not seen running", gSteamOpen ? "yes" : "no", gSteamGame);
   LOG("admin rights: %s, installed copy: %s, run at startup: %s\n", isElevated() ? "yes" : "no",
       isInstalledCopy() ? "yes" : "no", gRunAtStartup ? "on" : "off");
@@ -3743,10 +3765,10 @@ static const char kHelpJump[] =
   "# you start a drag fast, try 2.\n";
 static const char kHelpSteam[] =
   "# While G-Helper is running, Steam changes its modes:\n"
-  "# - while plugged in, the GPU is turned on (Standard mode) while a Steam window is open,\n"
-  "#   so it's ready before you start a game. When Steam's windows are closed (or you\n"
-  "#   unplug) and no game is running, it goes back to Eco after 5 seconds, if it was in\n"
-  "#   Eco before;\n"
+  "# - on the power brick (not USB-C or battery), the GPU is turned on (Standard mode) while\n"
+  "#   a Steam window is open, so it's ready before you start a game. When Steam's windows\n"
+  "#   are closed (or you unplug) and no game is running, it goes back to Eco after 5\n"
+  "#   seconds, if it was in Eco before;\n"
   "# - a running Steam game gets turbo (or its mode in steamGameModes), and the mode you\n"
   "#   had before comes back when it ends.\n"
   "# Modes you change yourself in G-Helper meanwhile are kept. false turns this off.\n";
