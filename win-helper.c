@@ -2809,7 +2809,7 @@ static void gHelperExited(void) {
 
 // ---------------------------------------------------------------- keyboard backlight and fullscreen video
 //
-// "turnKeyboardBacklightOffOnFullscreenVideoPlayback": while the active window is
+// "keyboardBacklightOffOnFullscreenVideoPlayback": while the active window is
 // fullscreen and its app reports "playing" to the Windows media controls, the ASUS
 // keyboard backlight is off; afterwards it gets G-Helper's brightness back.
 // - Fullscreen: Explorer tells an app bar (ABN_FULLSCREENAPP), plus the foreground
@@ -2820,7 +2820,7 @@ static void gHelperExited(void) {
 // - Backlight: like G-Helper (AsusACPI.cs, Aura.cs): the ACPI call for TUF models and the
 //   Aura HID feature report for ROG models, both sent; each model ignores the other.
 
-static bool gVideoBacklight = true;      // settings.yaml: turnKeyboardBacklightOffOnFullscreenVideoPlayback
+static bool gVideoBacklight = true;      // settings.yaml: keyboardBacklightOffOnFullscreenVideoPlayback
 static volatile HWND gVideoWindow;       // the fullscreen window being checked, or NULL
 static HANDLE gVideoWake;
 static bool gBacklightOff, gAppBar;
@@ -3127,12 +3127,12 @@ static void videoQuit(void) {
 
 // ---------------------------------------------------------------- keyboard backlight and gamepad games
 //
-// "turnKeyboardBacklightOffForGamepadGames": while a Steam game's window is in front and
+// "keyboardBacklightOffForGamepadGames": while a Steam game's window is in front and
 // a gamepad is connected, the keyboard backlight is off. A gamepad is a HID game
 // controller or an XInput (Xbox) controller; Windows says when devices come and go
 // (WM_DEVICECHANGE), and then they're counted. Input from them is never read.
 
-static bool gGamepadBacklight = true;  // settings.yaml: turnKeyboardBacklightOffForGamepadGames
+static bool gGamepadBacklight = true;  // settings.yaml: keyboardBacklightOffForGamepadGames
 static bool gGamepad;                  // a gamepad is connected
 
 static bool gamepadConnected(void) {
@@ -4240,10 +4240,13 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     } else if (!strcmp(key, "btd700GamingModeForSteamGames")) {
       if (!yamlBool(value, &st->btdGaming)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_BTD_GAMING;
-    } else if (!strcmp(key, "turnKeyboardBacklightOffForGamepadGames")) {
+    } else if (!strcmp(key, "keyboardBacklightOffForGamepadGames") || !strcmp(key, "turnKeyboardBacklightOffForGamepadGames")) {
+      if (key[0] == 't') st->found |= FOUND_OBSOLETE;  // its name up to 1.45: rewritten with the new one
       if (!yamlBool(value, &st->gamepadBacklight)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_GAMEPAD;
-    } else if (!strcmp(key, "turnKeyboardBacklightOffOnFullscreenVideoPlayback")) {
+    } else if (!strcmp(key, "keyboardBacklightOffOnFullscreenVideoPlayback") ||
+               !strcmp(key, "turnKeyboardBacklightOffOnFullscreenVideoPlayback")) {
+      if (key[0] == 't') st->found |= FOUND_OBSOLETE;
       if (!yamlBool(value, &st->videoBacklight)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_VIDEO;
     } else if (!strcmp(key, "steamChangesGHelperModes")) {
@@ -4560,7 +4563,7 @@ static void settingsWrite(void) {
     yamlPut(f, gGameNames[i]);
     fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
   }
-  fprintf(f, "\n%s%sturnKeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%sturnKeyboardBacklightOffForGamepadGames: %s\n\n",
+  fprintf(f, "\n%s%skeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%skeyboardBacklightOffForGamepadGames: %s\n\n",
           kSecBacklight, kHelpVideo, gVideoBacklight ? "true" : "false", kHelpGamepad, gGamepadBacklight ? "true" : "false");
   fprintf(f, "%s%sbtd700DefaultMode: %s\n\n%sbtd700GamingModeForSteamGames: %s\n\n%sbtd700Connection: %s\n", kSecBtd,
           kHelpBtdMode, kBtdModes[gBtdDefaultMode], kHelpBtdGames, gBtdGaming ? "true" : "false", kHelpBtdConnection,

@@ -222,7 +222,7 @@ leave fullscreen or switch to another window.
 - The backlight is set the way G-Helper does it: through ASUS's system driver on TUF
   models, and through the keyboard's lighting controller on ROG models. Only the
   brightness changes, not colours or effects.
-- `turnKeyboardBacklightOffOnFullscreenVideoPlayback: false` turns it off.
+- `keyboardBacklightOffOnFullscreenVideoPlayback: false` turns it off.
 
 ### Gamepad games
 
@@ -234,7 +234,7 @@ disconnects (or turns off).
   Win-Helper only notices them being connected; it never reads their input.
 - A window counts as the game's when its program is in the game's folder in your Steam
   library.
-- `turnKeyboardBacklightOffForGamepadGames: false` turns it off.
+- `keyboardBacklightOffForGamepadGames: false` turns it off.
 
 ## Sennheiser BTD 700
 
@@ -296,8 +296,8 @@ plexScanOnFileChanges: true
 appIconsFolder: ""
 steamChangesGHelperModes: true
 steamGameModes: {}
-turnKeyboardBacklightOffOnFullscreenVideoPlayback: true
-turnKeyboardBacklightOffForGamepadGames: true
+keyboardBacklightOffOnFullscreenVideoPlayback: true
+keyboardBacklightOffForGamepadGames: true
 btd700DefaultMode: highQuality
 btd700GamingModeForSteamGames: true
 btd700Connection: keep
@@ -322,8 +322,8 @@ your values (comments you added yourself are replaced too).
 | `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
 | `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (on the power brick) and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
-| `turnKeyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
-| `turnKeyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
+| `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
+| `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
 | `btd700DefaultMode` | Sennheiser BTD 700 dongle mode outside Steam games: `highQuality` (default), `gaming` or `broadcast`, see [Sennheiser BTD 700](#sennheiser-btd-700) |
 | `btd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
 | `btd700Connection` | BTD 700 connection type: `keep` (default), `classic` or `leAudio` |
