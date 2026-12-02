@@ -20,8 +20,8 @@ Small Windows background app with a set of tweaks for a Windows laptop:
   (see [Key remaps](#key-remaps)).
 - **Ctrl+click and Alt+click** give a plain right-click, and a three-finger drag started
   with Ctrl or Alt held is a right-button drag.
-- **Title bar colors** for apps that don't follow Windows' dark mode (see
-  [Title bar colors](#title-bar-colors)).
+- **Plex**: a dark title bar for the Plex app, and library scans as soon as files are added
+  (see [Plex](#plex)).
 - **App icons**: replace any app's icon with your own (see [App icons](#app-icons)).
 - **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
   (see [Keyboard backlight](#keyboard-backlight)).
@@ -109,25 +109,6 @@ Holding the **physical Ctrl key** or **Alt** while clicking gives apps a plain r
 (Win+click stays Ctrl+click). A three-finger drag started with
 Ctrl or Alt held is a right-button drag. This is always on.
 
-## Title bar colors
-
-Some apps keep a light title bar even when Windows is in dark mode. List them under
-`titleBarColors` in the [settings file](#settings), each with a color, and Win-Helper gives
-their windows a title bar in that color, the way Mica For Everyone does:
-
-```yaml
-titleBarColors:
-  Plex.exe: "#1C1C1C"
-```
-
-- Write each app's program file name, as shown in Task Manager → Details.
-- The color is `"#RRGGBB"`, with the quotes (otherwise YAML reads `#` as a comment).
-- The text and buttons turn white or black, whichever is readable on that color.
-- Windows 11 only, and only for apps with the normal Windows title bar. Windows of an app
-  you remove from the list keep the color until they're closed.
-
-`titleBarColors: {}` (the default) means none.
-
 ## App icons
 
 Put an icon named after an app's program file in Win-Helper's icons folder and it replaces that
@@ -150,6 +131,36 @@ app's icon: `Plex.ico` or `Plex.png` replaces the icon of `Plex.exe`. The folder
 - Windows caches taskbar pin icons, so a pinned app can take a sign-out (or restarting
   Explorer) to show its new icon.
 - Microsoft Store apps can't be changed this way.
+
+## Plex
+
+### Dark title bar
+
+The Plex app keeps a light title bar even when Windows is in dark mode. Win-Helper gives
+its windows a dark one, the way Mica For Everyone does, in the color set by
+`plexTitleBarColor` (`"#1C1C1C"` by default; `""` leaves Plex as it is). Text and buttons
+turn white or black, whichever is readable on the color. Windows 11 only.
+
+### Library scans
+
+With Plex Media Server on this PC, Win-Helper asks Plex to scan a library folder when
+files in it are added, removed or renamed, for when Plex's own automatic scanning doesn't
+notice (`plexScanOnFileChanges`, on by default).
+
+- **No half-copied files:** a file that's still being copied or downloaded keeps its
+  folder's scan waiting; Win-Helper checks this by trying to open it in a way Windows only
+  allows once no program is writing to it. Temporary download names (`.part`,
+  `.crdownload`, `.!qB` and so on) are ignored, and the finished file is picked up when it
+  gets its real name.
+- **One scan for many files:** a folder is scanned a second after its last change, once
+  nothing in it is being written, so 50 episodes copied in one go give one scan.
+- **Only what changed:** Plex is asked to scan just the folder the files are in (a quick
+  partial scan), not the whole library.
+- **Nothing to set up:** the library folders come from Plex itself (read at start and
+  every hour, so new libraries are picked up), and so does the server's sign-in token,
+  from the registry.
+- It works for folders on this PC. Changes on a NAS or network share made from another
+  computer often aren't reported to Windows at all, so they can't be noticed this way.
 
 ## Steam and G-Helper
 
@@ -280,7 +291,8 @@ runAsAdministrator: true
 checkForUpdatesOnStart: true
 threeFingerDrag: true
 threeFingerDragJumpThreshold: 0
-titleBarColors: {}
+plexTitleBarColor: "#1C1C1C"
+plexScanOnFileChanges: true
 appIconsFolder: ""
 steamChangesGHelperModes: true
 steamGameModes: {}
@@ -306,7 +318,8 @@ your values (comments you added yourself are replaced too).
 | `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
 | `threeFingerDrag` | Three-finger drag on or off. `true` by default |
 | `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
-| `titleBarColors` | Apps whose title bar gets a color, see [Title bar colors](#title-bar-colors). `{}` (the default) means none |
+| `plexTitleBarColor` | Title bar color for the Plex app, see [Plex](#plex). `"#1C1C1C"` by default, `""` for none |
+| `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
 | `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (on the power brick) and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
 | `turnKeyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |

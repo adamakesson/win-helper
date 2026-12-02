@@ -3379,9 +3379,324 @@ static void btdUpdate(void) {
   if (gBtdPresent) btdApply(true);
 }
 
+// ---------------------------------------------------------------- Plex Media Server library scans
+//
+// "plexScanOnFileChanges": Win-Helper watches the folders of Plex's libraries (read from
+// the Plex Media Server on this PC) and asks Plex to scan a folder when files in it were
+// added, removed or renamed, once they're complete: a file still open for writing (being
+// copied or downloaded) keeps its folder's scan waiting. Changes are grouped: a folder is
+// scanned a second after its last change, once nothing in it is being written.
+// The server's address is localhost:32400; its token is in the registry (PlexOnlineToken).
+// All of it runs on a thread of its own.
+
+static volatile bool gPlexScan = true;  // settings.yaml: plexScanOnFileChanges
+static HANDLE gPlexWake;                // settings changed
+
+#define PLEX_MAX_LOCATIONS 32
+#define PLEX_MAX_PENDING 256
+typedef struct {
+  wchar_t path[MAX_PATH];  // a library folder, like D:\Media\TV Shows
+  char section[16];        // its library's key
+  HANDLE dir, event;
+  OVERLAPPED ov;
+  DWORD buf[16384];        // change records (64 KB)
+  bool dirty;              // something changed: scan once it settles
+  ULONGLONG lastChange;
+  wchar_t scan[8][MAX_PATH];  // folders to scan (more: the whole library folder)
+  int scanCount;
+} PlexLocation;
+static PlexLocation gPlexLoc[PLEX_MAX_LOCATIONS];
+static int gPlexLocCount;
+typedef struct { wchar_t path[MAX_PATH]; int loc; } PlexPending;  // a new or changed file, maybe still being written
+static PlexPending gPlexPending[PLEX_MAX_PENDING];
+static int gPlexPendingCount;
+
+static bool plexToken(char *token, size_t len) {
+  wchar_t w[128];
+  DWORD size = sizeof w;
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Plex, Inc.\\Plex Media Server", L"PlexOnlineToken", RRF_RT_REG_SZ,
+                   NULL, w, &size) != ERROR_SUCCESS || !w[0])
+    return false;
+  snprintf(token, len, "%ls", w);
+  return true;
+}
+
+// GET http://127.0.0.1:32400<path> (no proxy). out: the body (free it), may be NULL.
+static bool plexGet(const wchar_t *path, char **out, DWORD *status) {
+  if (out) *out = NULL;
+  *status = 0;
+  HINTERNET s = WinHttpOpen(L"Win-Helper", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  HINTERNET c = s ? WinHttpConnect(s, L"127.0.0.1", 32400, 0) : NULL;
+  HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0) : NULL;
+  bool ok = false;
+  if (r) WinHttpSetTimeouts(r, 2000, 2000, 5000, 10000);
+  if (r && WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+      WinHttpReceiveResponse(r, NULL)) {
+    DWORD size = sizeof *status;
+    WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, status, &size,
+                        WINHTTP_NO_HEADER_INDEX);
+    ok = true;
+    if (out) {
+      size_t len = 0, cap = 0;
+      char *buf = NULL;
+      for (DWORD avail = 0; WinHttpQueryDataAvailable(r, &avail) && avail > 0;) {
+        if (len + avail + 1 > cap) {
+          cap = (len + avail + 1) * 2;
+          char *grown = cap < (16u << 20) ? realloc(buf, cap) : NULL;
+          if (!grown) { ok = false; break; }
+          buf = grown;
+        }
+        DWORD got = 0;
+        if (!WinHttpReadData(r, buf + len, avail, &got)) { ok = false; break; }
+        len += got;
+      }
+      if (ok) {
+        if (!buf) buf = calloc(1, 1);
+        else buf[len] = 0;
+        *out = buf;
+      } else {
+        free(buf);
+      }
+    }
+  }
+  if (r) WinHttpCloseHandle(r);
+  if (c) WinHttpCloseHandle(c);
+  if (s) WinHttpCloseHandle(s);
+  return ok;
+}
+
+// An XML attribute's value inside the tag starting at tag (entities decoded).
+static bool xmlAttr(const char *tag, const char *tagEnd, const char *name, char *out, size_t len) {
+  char pattern[32];
+  snprintf(pattern, sizeof pattern, " %s=\"", name);
+  const char *a = strstr(tag, pattern);
+  if (!a || a > tagEnd) return false;
+  a += strlen(pattern);
+  size_t o = 0;
+  for (; *a && *a != '"' && o < len - 1; a++) {
+    if (*a == '&') {
+      static const struct { const char *e; char c; } ents[] = { { "&amp;", '&' }, { "&quot;", '"' }, { "&apos;", '\'' },
+                                                                 { "&lt;", '<' }, { "&gt;", '>' } };
+      bool done = false;
+      for (size_t i = 0; i < 5 && !done; i++)
+        if (!strncmp(a, ents[i].e, strlen(ents[i].e))) { out[o++] = ents[i].c; a += strlen(ents[i].e) - 1; done = true; }
+      if (done) continue;
+    }
+    out[o++] = *a;
+  }
+  out[o] = 0;
+  return true;
+}
+
+static void plexCloseWatches(void) {
+  for (int i = 0; i < gPlexLocCount; i++) {
+    if (gPlexLoc[i].dir != INVALID_HANDLE_VALUE) { CancelIoEx(gPlexLoc[i].dir, NULL); CloseHandle(gPlexLoc[i].dir); }
+    if (gPlexLoc[i].event) CloseHandle(gPlexLoc[i].event);
+  }
+  gPlexLocCount = 0;
+  gPlexPendingCount = 0;
+}
+
+static void plexWatchArm(PlexLocation *l) {
+  ResetEvent(l->event);
+  memset(&l->ov, 0, sizeof l->ov);
+  l->ov.hEvent = l->event;
+  if (!ReadDirectoryChangesW(l->dir, l->buf, sizeof l->buf, TRUE,
+                             FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE |
+                                 FILE_NOTIFY_CHANGE_LAST_WRITE,
+                             NULL, &l->ov, NULL))
+    LOG("Plex: can't watch %ls\n", l->path);
+}
+
+// The library folders, from Plex. Returns false if the server can't be reached.
+static bool plexLoadLibraries(void) {
+  char token[128];
+  if (!plexToken(token, sizeof token)) { LOG("Plex: no Plex Media Server token in the registry\n"); return false; }
+  wchar_t path[256];
+  _snwprintf(path, 256, L"/library/sections?X-Plex-Token=%hs", token);
+  char *xml;
+  DWORD status;
+  if (!plexGet(path, &xml, &status) || status != 200) {
+    free(xml);
+    LOG("Plex: server not reachable (%lu)\n", status);
+    return false;
+  }
+  plexCloseWatches();
+  for (const char *d = xml; (d = strstr(d, "<Directory ")) != NULL;) {
+    const char *dEnd = strchr(d, '>');
+    const char *close = strstr(d, "</Directory>");
+    char key[16];
+    if (!dEnd || !xmlAttr(d, dEnd, "key", key, sizeof key)) break;
+    for (const char *l = dEnd; close && (l = strstr(l, "<Location ")) != NULL && l < close;) {
+      const char *lEnd = strchr(l, '>');
+      char p[MAX_PATH * 3];
+      if (lEnd && xmlAttr(l, lEnd, "path", p, sizeof p) && gPlexLocCount < PLEX_MAX_LOCATIONS) {
+        PlexLocation *loc = &gPlexLoc[gPlexLocCount];
+        memset(loc, 0, sizeof *loc);
+        MultiByteToWideChar(CP_UTF8, 0, p, -1, loc->path, MAX_PATH);
+        snprintf(loc->section, sizeof loc->section, "%s", key);
+        loc->dir = CreateFileW(loc->path, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                               OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
+        loc->event = CreateEventW(NULL, TRUE, FALSE, NULL);
+        if (loc->dir != INVALID_HANDLE_VALUE && loc->event) {
+          gPlexLocCount++;
+          plexWatchArm(loc);
+          LOG("Plex: watching %ls (library %s)\n", loc->path, key);
+        } else {
+          LOG("Plex: can't open %ls\n", loc->path);
+          if (loc->dir != INVALID_HANDLE_VALUE) CloseHandle(loc->dir);
+          if (loc->event) CloseHandle(loc->event);
+        }
+      }
+      l = lEnd ? lEnd : l + 1;
+    }
+    d = close ? close : dEnd;
+  }
+  free(xml);
+  return true;
+}
+
+// Temporary download names, never scanned: Chrome, Firefox, Edge, qBittorrent, and so on.
+static bool plexTempFile(const wchar_t *name) {
+  static const wchar_t *const ext[] = { L".part", L".crdownload", L".!qb", L".!ut", L".tmp", L".partial", L".download",
+                                        L".opdownload", L".filepart", L".aria2" };
+  const wchar_t *base = wcsrchr(name, L'\\');
+  base = base ? base + 1 : name;
+  if (base[0] == L'~' || base[0] == L'.') return true;  // ~$ office locks, hidden files
+  const wchar_t *dot = wcsrchr(base, L'.');
+  for (size_t i = 0; dot && i < sizeof ext / sizeof *ext; i++)
+    if (!_wcsicmp(dot, ext[i])) return true;
+  return false;
+}
+
+static void plexAddScan(PlexLocation *l, const wchar_t *folder) {
+  for (int i = 0; i < l->scanCount; i++)
+    if (!_wcsicmp(l->scan[i], folder)) return;
+  if (l->scanCount < 8) wcscpy(l->scan[l->scanCount++], folder);
+  else { wcscpy(l->scan[0], l->path); l->scanCount = 1; }  // many folders: the whole library folder
+}
+
+// One change record: remember what to scan, and new files to wait for.
+static void plexChange(int li, DWORD action, const wchar_t *rel, DWORD relLen) {
+  PlexLocation *l = &gPlexLoc[li];
+  wchar_t full[MAX_PATH];
+  _snwprintf(full, MAX_PATH, L"%ls\\%.*ls", l->path, (int)relLen, rel);
+  if (plexTempFile(full)) return;
+  wchar_t folder[MAX_PATH];
+  wcscpy(folder, full);
+  wchar_t *slash = wcsrchr(folder, L'\\');
+  if (slash && (size_t)(slash - folder) >= wcslen(l->path)) *slash = 0;  // the folder it's in (not above the library folder)
+  else wcscpy(folder, l->path);
+  plexAddScan(l, folder);
+  l->dirty = true;
+  l->lastChange = GetTickCount64();
+  bool added = action == FILE_ACTION_ADDED || action == FILE_ACTION_MODIFIED || action == FILE_ACTION_RENAMED_NEW_NAME;
+  if (!added) return;
+  for (int i = 0; i < gPlexPendingCount; i++)
+    if (!_wcsicmp(gPlexPending[i].path, full)) return;
+  if (gPlexPendingCount < PLEX_MAX_PENDING) {
+    wcscpy(gPlexPending[gPlexPendingCount].path, full);
+    gPlexPending[gPlexPendingCount++].loc = li;
+  }
+}
+
+// Is someone still writing the file? (An open that refuses other writers fails while one
+// has it open: a copy or download in progress. Readers, like Plex, don't count.)
+static bool plexStillWriting(const wchar_t *path) {
+  HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  if (h != INVALID_HANDLE_VALUE) { CloseHandle(h); return false; }
+  return GetLastError() == ERROR_SHARING_VIOLATION;
+}
+
+static void plexScanNow(PlexLocation *l) {
+  char token[128];
+  if (!plexToken(token, sizeof token)) return;
+  for (int i = 0; i < l->scanCount; i++) {
+    char utf8[MAX_PATH * 3], enc[MAX_PATH * 9];
+    WideCharToMultiByte(CP_UTF8, 0, l->scan[i], -1, utf8, sizeof utf8, NULL, NULL);
+    size_t o = 0;
+    for (const unsigned char *c = (const unsigned char *)utf8; *c && o < sizeof enc - 4; c++) {
+      if (isalnum(*c) || strchr("-_.~", *c)) enc[o++] = (char)*c;
+      else o += (size_t)snprintf(enc + o, sizeof enc - o, "%%%02X", *c);
+    }
+    enc[o] = 0;
+    wchar_t path[MAX_PATH * 10];
+    _snwprintf(path, MAX_PATH * 10, L"/library/sections/%hs/refresh?path=%hs&X-Plex-Token=%hs", l->section, enc, token);
+    DWORD status;
+    bool ok = plexGet(path, NULL, &status);
+    LOG("Plex: scan %ls: %s (%lu)\n", l->scan[i], ok && status == 200 ? "requested" : "failed", status);
+  }
+  l->scanCount = 0;
+  l->dirty = false;
+}
+
+static DWORD WINAPI plexThread(void *arg) {
+  (void)arg;
+  ULONGLONG nextLoad = 0;
+  for (;;) {
+    if (!gPlexScan) {
+      plexCloseWatches();
+      WaitForSingleObject(gPlexWake, INFINITE);
+      nextLoad = 0;
+      continue;
+    }
+    ULONGLONG now = GetTickCount64();
+    if (now >= nextLoad) {  // libraries: at start, then hourly (new libraries); every minute while the server is away
+      nextLoad = now + (plexLoadLibraries() ? 3600000 : 60000);
+    }
+    HANDLE wait[PLEX_MAX_LOCATIONS + 1];
+    DWORD n = 0;
+    wait[n++] = gPlexWake;
+    for (int i = 0; i < gPlexLocCount; i++) wait[n++] = gPlexLoc[i].event;
+    bool pending = gPlexPendingCount > 0;
+    for (int i = 0; i < gPlexLocCount && !pending; i++) pending = gPlexLoc[i].dirty;
+    DWORD timeout = pending ? 500 : (DWORD)(nextLoad > now ? nextLoad - now : 0);
+    DWORD r = WaitForMultipleObjects(n, wait, FALSE, timeout);
+    if (r > WAIT_OBJECT_0 && r < WAIT_OBJECT_0 + n) {  // changes in a library folder
+      int li = (int)(r - WAIT_OBJECT_0 - 1);
+      PlexLocation *l = &gPlexLoc[li];
+      DWORD got = 0;
+      if (GetOverlappedResult(l->dir, &l->ov, &got, FALSE) && got) {
+        for (FILE_NOTIFY_INFORMATION *fni = (FILE_NOTIFY_INFORMATION *)l->buf;;
+             fni = (FILE_NOTIFY_INFORMATION *)((BYTE *)fni + fni->NextEntryOffset)) {
+          plexChange(li, fni->Action, fni->FileName, fni->FileNameLength / sizeof(wchar_t));
+          if (!fni->NextEntryOffset) break;
+        }
+      } else if (!got) {  // too many changes at once to list: scan the whole library folder
+        plexAddScan(l, l->path);
+        l->dirty = true;
+        l->lastChange = GetTickCount64();
+      }
+      plexWatchArm(l);
+    }
+    // Files still being written keep their library folder waiting.
+    now = GetTickCount64();
+    bool writing[PLEX_MAX_LOCATIONS] = { 0 };
+    for (int i = gPlexPendingCount - 1; i >= 0; i--) {
+      if (plexStillWriting(gPlexPending[i].path)) writing[gPlexPending[i].loc] = true;
+      else gPlexPending[i] = gPlexPending[--gPlexPendingCount];
+    }
+    for (int i = 0; i < gPlexLocCount; i++)
+      if (gPlexLoc[i].dirty && !writing[i] && now - gPlexLoc[i].lastChange >= 1000) plexScanNow(&gPlexLoc[i]);
+  }
+  return 0;
+}
+
+// At startup and after loading settings.
+static void plexUpdate(void) {
+  if (!gWnd) return;
+  if (!gPlexWake) {
+    gPlexWake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    HANDLE t = CreateThread(NULL, 0, plexThread, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+  } else {
+    SetEvent(gPlexWake);
+  }
+}
+
 // ---------------------------------------------------------------- title bar colors
 //
-// Windows of the apps in "titleBarColors" get a title bar in that app's color, set from
+// Plex's windows ("plexTitleBarColor"; the code handles a list of apps) get a title bar in its color, set from
 // outside the app like Mica For Everyone does, with white or black text and buttons
 // (whichever is readable on that color). Windows reports each window as it's shown, so
 // this costs nothing while none open.
@@ -3719,9 +4034,10 @@ static void debugFinish(void) {
 #define FOUND_BTD_GAMING 131072
 #define FOUND_BTD_CONNECTION 262144
 #define FOUND_DRAG    524288
+#define FOUND_PLEX_SCAN 1048576
 #define FOUND_ALL     (FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | \
                        FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_MODE | FOUND_BTD_GAMING | \
-                       FOUND_BTD_CONNECTION | FOUND_DRAG)
+                       FOUND_BTD_CONNECTION | FOUND_DRAG | FOUND_PLEX_SCAN)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
@@ -3733,7 +4049,7 @@ typedef struct {
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
   char iconFolder[MAX_PATH];
-  bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag;
+  bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, legacyTb;
   int btdDefaultMode, btdConnection;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
@@ -3946,12 +4262,25 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     } else if (!strcmp(key, "appIconsFolder")) {
       snprintf(st->iconFolder, sizeof st->iconFolder, "%s", value);
       st->found |= FOUND_ICONS;
-    } else if (!strcmp(key, "titleBarColors")) {
+    } else if (!strcmp(key, "plexTitleBarColor")) {
+      COLORREF c;
+      st->tbAppCount = 0;
+      if (*value && !tbParseColor(value, &c)) {
+        snprintf(err, errLen, "plexTitleBarColor must be a color like \"#1C1C1C\" (with the quotes), or \"\" (line %d)", lineNo);
+        return false;
+      }
+      if (*value) tbAddApp(st, "Plex.exe", c, lineNo, err, errLen);
+      st->found |= FOUND_TBCOLORS;
+    } else if (!strcmp(key, "plexScanOnFileChanges")) {
+      if (!yamlBool(value, &st->plexScan)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_PLEX_SCAN;
+    } else if (!strcmp(key, "titleBarColors")) {  // up to 1.44: only its Plex.exe color is kept, as plexTitleBarColor
       if (*value && strcmp(rawValue, "{}") != 0) {
         snprintf(err, errLen, "titleBarColors (line %d) should be followed by indented lines like  Plex.exe: \"#202020\"", lineNo);
         return false;
       }
-      st->found |= FOUND_TBCOLORS;
+      st->found |= FOUND_OBSOLETE;
+      st->legacyTb = true;
       st->tbAppCount = 0;
       inColors = !*value;
     } else if (!strcmp(key, "keyRemaps")) {
@@ -3981,6 +4310,20 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       LOG("settings: ignoring unknown \"%s\"\n", key);
     }
   }
+  if (st->legacyTb && !(st->found & FOUND_TBCOLORS)) {
+    int plex = -1;
+    for (int i = 0; i < st->tbAppCount; i++)
+      if (!_stricmp(st->tbApps[i], "Plex.exe")) plex = i;
+    if (plex >= 0) {
+      COLORREF c = st->tbColors[plex];
+      st->tbAppCount = 1;
+      snprintf(st->tbApps[0], 64, "Plex.exe");
+      st->tbColors[0] = c;
+    } else {
+      st->tbAppCount = 0;
+    }
+    st->found |= FOUND_TBCOLORS;
+  }
   return true;
 }
 
@@ -4002,9 +4345,9 @@ static const char kSecRemaps[] =
   "# Key remaps\n"
   "# ======================================================================================\n"
   "\n";
-static const char kSecTbColors[] =
+static const char kSecPlex[] =
   "# ======================================================================================\n"
-  "# Title bar colors\n"
+  "# Plex\n"
   "# ======================================================================================\n"
   "\n";
 static const char kSecIcons[] =
@@ -4098,16 +4441,18 @@ static const char kHelpIcons[] =
   "# Name each icon after the app's program file (see Task Manager > Details): Plex.ico or\n"
   "# Plex.png replaces the icon of Plex.exe, in its windows and in its shortcuts (Start\n"
   "# menu, taskbar pins, desktop). Adding, changing or removing an icon applies at once.\n";
-static const char kHelpTbColors[] =
-  "# For apps that keep a light title bar in dark mode, for example. One indented line\n"
-  "# per app:\n"
-  "#   the app   its program file name, as shown in Task Manager > Details, like Plex.exe.\n"
-  "#   a color   \"#RRGGBB\", with the quotes. Text and buttons turn white or black, whichever\n"
-  "#             is readable on it.\n"
-  "# Like:\n"
-  "#   titleBarColors:\n"
-  "#     Plex.exe: \"#1C1C1C\"\n"
-  "# {} means none. Windows 11 only.\n";
+static const char kHelpPlexColor[] =
+  "# Title bar color for the Plex app (Plex.exe), which keeps a light title bar in dark mode:\n"
+  "#   \"\"        leave it as Plex draws it.\n"
+  "#   a color   \"#RRGGBB\", with the quotes, like \"#1C1C1C\". Text and buttons turn white or\n"
+  "#             black, whichever is readable on it. Windows 11 only.\n";
+static const char kHelpPlexScan[] =
+  "# Scanning Plex libraries when files change (Plex Media Server on this PC):\n"
+  "#   true   when files are added, removed or renamed in a library's folder, Win-Helper asks\n"
+  "#          Plex to scan that folder as soon as they're complete: not while they're still\n"
+  "#          being copied or downloaded. Many files at once give one scan. All of Plex's\n"
+  "#          library folders are watched, including libraries you add later.\n"
+  "#   false  leave it to Plex.\n";
 static const char kHelpBtdMode[] =
   "# Win-Helper sets these whenever the dongle is plugged in (or the laptop starts or\n"
   "# wakes up), since the dongle forgets them when it loses power. Without the dongle they\n"
@@ -4169,16 +4514,6 @@ static void markOwnWrite(const wchar_t *path) {
   if (GetFileAttributesExW(path, GetFileExInfoStandard, &a)) gSettingsTime = a.ftLastWriteTime;
 }
 
-static void tbPutColors(FILE *f) {
-  fputs(gTbAppCount ? "titleBarColors:\n" : "titleBarColors: {}\n", f);
-  for (int i = 0; i < gTbAppCount; i++) {
-    char name[64];
-    snprintf(name, sizeof name, "%ls", gTbApps[i]);
-    fputs("  ", f);
-    yamlPut(f, name);
-    fprintf(f, ": \"#%02X%02X%02X\"\n", GetRValue(gTbColors[i]), GetGValue(gTbColors[i]), GetBValue(gTbColors[i]));
-  }
-}
 
 // Writes all current settings to settings.yaml, with the explanation at the top. Used to
 // create the file and to bring a file from an older version up to date.
@@ -4205,13 +4540,19 @@ static void settingsWrite(void) {
     fputc('\n', f);
   }
   ReleaseSRWLockShared(&gRemapLock);
-  fprintf(f, "\n%s%s", kSecTbColors, kHelpTbColors);
-  tbPutColors(f);
   char folder[MAX_PATH];
   snprintf(folder, sizeof folder, "%ls", gIconSetting);
   fprintf(f, "\n%s%sappIconsFolder: ", kSecIcons, kHelpIcons);
   yamlPut(f, folder);
-  fprintf(f, "\n\n%s%ssteamChangesGHelperModes: %s\n\n%s", kSecSteam, kHelpSteam, gSteamModes ? "true" : "false",
+  int plex = -1;
+  for (int i = 0; i < gTbAppCount; i++)
+    if (!_wcsicmp(gTbApps[i], L"Plex.exe")) plex = i;
+  char color[16] = "\"\"";
+  if (plex >= 0)
+    snprintf(color, sizeof color, "\"#%02X%02X%02X\"", GetRValue(gTbColors[plex]), GetGValue(gTbColors[plex]), GetBValue(gTbColors[plex]));
+  fprintf(f, "\n\n%s%splexTitleBarColor: %s\n\n%splexScanOnFileChanges: %s\n", kSecPlex, kHelpPlexColor, color,
+          kHelpPlexScan, gPlexScan ? "true" : "false");
+  fprintf(f, "\n%s%ssteamChangesGHelperModes: %s\n\n%s", kSecSteam, kHelpSteam, gSteamModes ? "true" : "false",
           kHelpGameModes);
   fputs(gGameModeCount ? "steamGameModes:\n" : "steamGameModes: {}\n", f);
   for (int i = 0; i < gGameModeCount; i++) {
@@ -4371,6 +4712,10 @@ static void settingsApply(Settings *st, bool userEdit) {
   bool gamepadChanged = st->gamepadBacklight != gGamepadBacklight;
   gGamepadBacklight = st->gamepadBacklight;
   if (gamepadChanged) gamepadUpdate();
+  if (st->plexScan != gPlexScan) {
+    gPlexScan = st->plexScan;
+    plexUpdate();
+  }
   if (gThreeFingerDrag && !st->threeFingerDrag && gWnd) PostMessageW(gWnd, WM_CANCEL_DRAG, 0, 0);  // turned off mid-drag
   gThreeFingerDrag = st->threeFingerDrag;
   bool btdChanged = st->btdDefaultMode != gBtdDefaultMode || st->btdGaming != gBtdGaming || st->btdConnection != gBtdConnection;
@@ -4392,8 +4737,8 @@ static void settingsApply(Settings *st, bool userEdit) {
     if (gWnd) { trayNotify(L"Some key remaps were skipped", gSettingsError); gSettingsError[0] = 0; }
   } else if (userEdit && (dragChanged || remapsChanged || tbChanged)) {
     wchar_t msg[200];
-    _snwprintf(msg, 200, L"%d key remaps active. Jump threshold %g mm%ls. Title bar colors for %d apps.",
-               gRemapCount, gJumpMm, gJumpMm <= 0 ? L" (off)" : L"", gTbAppCount);
+    _snwprintf(msg, 200, L"%d key remaps active. Jump threshold %g mm%ls. Plex title bar color %ls.",
+               gRemapCount, gJumpMm, gJumpMm <= 0 ? L" (off)" : L"", gTbAppCount ? L"on" : L"off");
     trayNotify(L"Win-Helper settings applied", msg);
   }
   if (userEdit && startupChanged && gWnd) applyStartup();
@@ -4401,17 +4746,21 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = true;  // for anything the file leaves out
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = true;  // for anything the file leaves out
+  st->tbAppCount = 1;  // plexTitleBarColor: "#1C1C1C"
+  snprintf(st->tbApps[0], 64, "Plex.exe");
+  st->tbColors[0] = RGB(0x1C, 0x1C, 0x1C);
   st->jump = 0;  // off: only some touchpads need it
 }
 
 
 // Are all of this version's explanations in the file? (Its own comments may be anywhere.)
 static bool settingsDocsCurrent(const char *text) {
-  static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpJump, kHelpTbColors,
+  static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpJump, kHelpPlexColor,
+                                       kHelpPlexScan,
                                        kHelpIcons, kHelpSteam, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
                                        kHelpBtdGames, kHelpBtdConnection, kHelpRemaps, kSecGeneral, kSecDrag,
-                                       kSecRemaps, kSecTbColors, kSecIcons, kSecSteam, kSecBacklight, kSecBtd };
+                                       kSecRemaps, kSecPlex, kSecIcons, kSecSteam, kSecBacklight, kSecBtd };
   static char plain[65536];  // without the \r an editor may have added
   size_t o = 0;
   for (const char *c = text; *c && o < sizeof plain - 1; c++)
@@ -4944,6 +5293,7 @@ static int run(void) {
   videoUpdate();
   gamepadUpdate();
   btdUpdate();
+  plexUpdate();
   titleBarsUpdate();  // the first settingsLoad ran before there was a window, and this one
                       // skips the unchanged file: title bars wouldn't be colored until an edit
   settingsWatchStart();
