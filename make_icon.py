@@ -12,35 +12,34 @@ from PIL import Image, ImageDraw
 SS = 16  # supersampling
 
 
-def face(size, color, ring=True, ring_w=None, stroke=None):
-    """A smiley at size x size px: optional ring, two eyes and a smile."""
+def face(size, color, ring=True, stroke=None):
+    """A smiley at size x size px. Geometry matched to G-Helper's black-and-white tray icons
+    (measured from them): a ring with its middle at 0.407 x the size from the centre and
+    size/16 thick (1 px at 16, 1.5 at 24, 2 at 32), and the glyph inside a box from a
+    quarter to three quarters of the size, drawn with a stroke of about size/10.7 (3 px at
+    32, like G-Helper's G)."""
+    import math
     S = size * SS
     img = Image.new('RGBA', (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    u = S / 32.0  # drawn on a 32-unit grid, like G-Helper's 32 px icons
-    ring_w = ring_w if ring_w is not None else max(1.0, size / 13.0)  # 2.5 px at 32, 1.2 at 16
-    stroke = stroke if stroke is not None else max(1.1, size / 12.0)  # 2.7 px at 32, 1.3 at 16
+    k = S  # coordinates as fractions of the size
     if ring:
-        rw = ring_w * SS
-        m = 2.2 * u  # outer edge 2 px in from the edge at 32 px, like G-Helper's ring
-        d.ellipse([m, m, S - m, S - m], outline=color, width=round(rw))
-    # eyes: round dots
-    er = max(1.0, size / 11.0) * SS / 2
-    for ex in (12.0, 20.0):
-        cx, cy = ex * u, 12.4 * u
+        r, w = 0.407 * k, k / 16.0
+        c = k / 2
+        d.ellipse([c - r - w / 2, c - r - w / 2, c + r + w / 2, c + r + w / 2], outline=color, width=round(w))
+    sw = (stroke if stroke is not None else size / 10.7) * SS
+    # eyes: round dots, as wide as the stroke plus a little
+    er = sw * 0.62
+    for ex in (0.385, 0.615):
+        cx, cy = ex * k, 0.385 * k
         d.ellipse([cx - er, cy - er, cx + er, cy + er], fill=color)
-    # smile: an arc
-    sw = round(stroke * SS)
-    box = [8.6 * u, 7.6 * u, 23.4 * u, 22.6 * u]
-    d.arc(box, start=25, end=155, fill=color, width=sw)
-    # round the smile's ends
-    import math
-    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-    rx, ry = (box[2] - box[0]) / 2 - sw / 2, (box[3] - box[1]) / 2 - sw / 2
-    for a in (25, 155):
-        px, py = cx + rx * math.cos(math.radians(a)), cy + ry * math.sin(math.radians(a))
+    # smile: the lower part of a circle, its outer edge reaching the glyph box (0.25-0.75)
+    cx, cy, R = 0.5 * k, 0.47 * k, 0.25 * k - sw / 2
+    for t in range(25, 156):
+        a = math.radians(t)
+        px, py = cx + R * math.cos(a), cy + R * math.sin(a)
         d.ellipse([px - sw / 2, py - sw / 2, px + sw / 2, py + sw / 2], fill=color)
-    return img.resize((size, size), Image.LANCZOS)
+    return img.resize((size, size), Image.BOX)  # exact pixel coverage: crisper than LANCZOS at 16 px
 
 
 def app_icon(size):
@@ -58,7 +57,7 @@ def app_icon(size):
     tile = Image.new('RGBA', (S, S), (0, 0, 0, 0))
     tile.paste(grad, (0, 0), mask)
     tile = tile.resize((size, size), Image.LANCZOS)
-    tile.alpha_composite(face(size, (255, 255, 255, 255), ring=False, stroke=max(1.4, size / 9.5)))
+    tile.alpha_composite(face(size, (255, 255, 255, 255), ring=False, stroke=size / 9.0))
     return tile
 
 
@@ -80,7 +79,7 @@ def save_ico(path, images):
         f.write(head + entries + b''.join(pngs))
 
 
-tray_sizes = [16, 20, 24, 32, 40, 48, 64]
+tray_sizes = [16, 24, 32]  # the sizes G-Helper's tray icons have, so Windows scales both the same way
 app_sizes = [16, 20, 24, 32, 40, 48, 64, 256]
 save_ico('app.ico', [app_icon(s) for s in app_sizes])
 save_ico('tray-dark.ico', [face(s, (255, 255, 255, 255)) for s in tray_sizes])
