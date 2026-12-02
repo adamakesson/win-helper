@@ -294,7 +294,8 @@ keyRemaps:
   # ... the other key remaps
 ```
 
-The file has a comment above every setting explaining it and its values. When a new
+The file is divided into a section per feature, with a comment above every setting
+explaining it and its values. When a new
 version of Win-Helper changes those explanations, it updates them in your file and keeps
 your values (comments you added yourself are replaced too).
 

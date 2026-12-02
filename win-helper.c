@@ -1432,6 +1432,7 @@ static void showTrayMenu(void) {
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   }
   AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit settings");
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, MF_STRING | (gUpdateBusy ? MF_GRAYED : 0), ID_UPDATE,
               gPendingTag[0] ? install : gUpdateBusy ? L"Checking for updates..." : L"Check for updates");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -3985,6 +3986,47 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
 
 // Explanations written above each setting (the file is rewritten only on first run and
 // when converting from an older version; otherwise your own edits and comments stay).
+// Section headings in settings.yaml.
+static const char kSecGeneral[] =
+  "# ======================================================================================\n"
+  "# General\n"
+  "# ======================================================================================\n"
+  "\n";
+static const char kSecDrag[] =
+  "# ======================================================================================\n"
+  "# Three-finger drag\n"
+  "# ======================================================================================\n"
+  "\n";
+static const char kSecRemaps[] =
+  "# ======================================================================================\n"
+  "# Key remaps\n"
+  "# ======================================================================================\n"
+  "\n";
+static const char kSecTbColors[] =
+  "# ======================================================================================\n"
+  "# Title bar colors\n"
+  "# ======================================================================================\n"
+  "\n";
+static const char kSecIcons[] =
+  "# ======================================================================================\n"
+  "# App icons\n"
+  "# ======================================================================================\n"
+  "\n";
+static const char kSecSteam[] =
+  "# ======================================================================================\n"
+  "# Steam and G-Helper\n"
+  "# ======================================================================================\n"
+  "\n";
+static const char kSecBacklight[] =
+  "# ======================================================================================\n"
+  "# Keyboard backlight (ASUS laptops, TUF and ROG)\n"
+  "# ======================================================================================\n"
+  "\n";
+static const char kSecBtd[] =
+  "# ======================================================================================\n"
+  "# Sennheiser BTD 700 Bluetooth dongle\n"
+  "# ======================================================================================\n"
+  "\n";
 static const char kHelpTop[] =
   "# Win-Helper settings. Changes apply as soon as you save this file. If something in it\n"
   "# is wrong, a notification says what, and the rest still applies.\n";
@@ -4003,8 +4045,8 @@ static const char kHelpUpdates[] =
   "#          to install it if there is one.\n"
   "#   false  only check when you choose Check for updates in the tray menu.\n";
 static const char kHelpDrag[] =
-  "# Three-finger drag on Precision Touchpads (put three fingers down and move to drag, as\n"
-  "# if holding the left button):\n"
+  "# On Precision Touchpads: put three fingers down and move to drag, as if holding the\n"
+  "# left button:\n"
   "#   true   on.\n"
   "#   false  off: three fingers do what Windows does with them (set that up in Settings >\n"
   "#          Bluetooth & devices > Touchpad > Three-finger gestures).\n";
@@ -4017,7 +4059,7 @@ static const char kHelpJump[] =
   "#           reports is held back until it's clear whether it was real. It never limits\n"
   "#           how fast you can drag. Try 2 if the cursor jumps when you start a drag fast.\n";
 static const char kHelpSteam[] =
-  "# Steam and G-Helper (the ASUS laptop app), while G-Helper is running:\n"
+  "# While G-Helper (the ASUS laptop app) is running:\n"
   "#   true   - on the power brick (not USB-C or battery), the GPU is turned on (Standard\n"
   "#            mode) while a Steam window is open, so it's ready before you start a game.\n"
   "#            It goes back to Eco 5 seconds after Steam's windows are closed (or you\n"
@@ -4027,13 +4069,13 @@ static const char kHelpSteam[] =
   "#          Modes you change yourself in G-Helper meanwhile are kept.\n"
   "#   false  leave G-Helper alone.\n";
 static const char kHelpVideo[] =
-  "# Keyboard backlight during fullscreen videos (ASUS laptops, TUF and ROG):\n"
+  "# During fullscreen videos:\n"
   "#   true   off while a video plays in fullscreen, in any app that shows up in the\n"
   "#          Windows media controls (Plex, YouTube in Chrome or Edge, VLC, ...). Back on,\n"
   "#          at G-Helper's brightness, when you pause, leave fullscreen or switch window.\n"
   "#   false  leave the backlight alone.\n";
 static const char kHelpGamepad[] =
-  "# Keyboard backlight during gamepad games (ASUS laptops, TUF and ROG):\n"
+  "# During gamepad games:\n"
   "#   true   off while a Steam game's window is in front and a gamepad is connected. Back\n"
   "#          on when you switch to another window, the game ends or the gamepad\n"
   "#          disconnects.\n"
@@ -4050,15 +4092,15 @@ static const char kHelpGameModes[] =
   "#     \"Total War: SHOGUN 2\": balanced\n"
   "# Games not listed get turbo. {} means none. Delete a line to make that game use turbo again.\n";
 static const char kHelpIcons[] =
-  "# Replacement app icons: a folder with icons named after the app they replace.\n"
+  "# A folder with icons named after the app they replace:\n"
   "#   \"\"         the icons folder next to this file.\n"
   "#   a folder   like \"C:\\Users\\you\\Icons\". %USERPROFILE% and similar work.\n"
   "# Name each icon after the app's program file (see Task Manager > Details): Plex.ico or\n"
   "# Plex.png replaces the icon of Plex.exe, in its windows and in its shortcuts (Start\n"
   "# menu, taskbar pins, desktop). Adding, changing or removing an icon applies at once.\n";
 static const char kHelpTbColors[] =
-  "# Title bar colors for apps, such as apps that keep a light title bar in dark mode. One\n"
-  "# indented line per app:\n"
+  "# For apps that keep a light title bar in dark mode, for example. One indented line\n"
+  "# per app:\n"
   "#   the app   its program file name, as shown in Task Manager > Details, like Plex.exe.\n"
   "#   a color   \"#RRGGBB\", with the quotes. Text and buttons turn white or black, whichever\n"
   "#             is readable on it.\n"
@@ -4067,9 +4109,9 @@ static const char kHelpTbColors[] =
   "#     Plex.exe: \"#1C1C1C\"\n"
   "# {} means none. Windows 11 only.\n";
 static const char kHelpBtdMode[] =
-  "# Sennheiser BTD 700 Bluetooth dongle. Win-Helper sets these whenever the dongle is\n"
-  "# plugged in (or the laptop starts or wakes up), since the dongle forgets them when it\n"
-  "# loses power. Without the dongle they do nothing.\n"
+  "# Win-Helper sets these whenever the dongle is plugged in (or the laptop starts or\n"
+  "# wakes up), since the dongle forgets them when it loses power. Without the dongle they\n"
+  "# do nothing.\n"
   "\n"
   "# The dongle's mode when no Steam game is running:\n"
   "#   highQuality  the best sound the headphones support (aptX Lossless or Adaptive, or LC3),\n"
@@ -4090,7 +4132,7 @@ static const char kHelpBtdConnection[] =
   "#   leAudio  Bluetooth LE Audio, with the LC3 codec: often lower latency, for headphones\n"
   "#            that support it.\n";
 static const char kHelpRemaps[] =
-  "# Key remaps: shortcuts that send other keys. One indented line per remap:\n"
+  "# Shortcuts that send other keys. One indented line per remap:\n"
   "#   the keys you press   modifiers joined with +, then one key, like Ctrl+Shift+7.\n"
   "#   the keys sent        the same way, like Delete or Win+Shift+S.\n"
   "# Like:\n"
@@ -4147,29 +4189,12 @@ static void settingsWrite(void) {
   if (!f) return;
   char jump[32];
   snprintf(jump, sizeof jump, gJumpMm == floor(gJumpMm) ? "%.0f" : "%g", gJumpMm);
-  fprintf(f, "%s\n%srunAtStartup: %s\n\n%srunAsAdministrator: %s\n\n%scheckForUpdatesOnStart: %s\n\n"
-             "%sthreeFingerDrag: %s\n\n%sthreeFingerDragJumpThreshold: %s\n\n%s",
-          kHelpTop, kHelpStartup, gRunAtStartup ? "true" : "false", kHelpAdmin, gRunAsAdmin ? "true" : "false",
-          kHelpUpdates, gCheckUpdates ? "true" : "false", kHelpDrag, gThreeFingerDrag ? "true" : "false", kHelpJump, jump,
-          kHelpTbColors);
-  tbPutColors(f);
-  char folder[MAX_PATH];
-  snprintf(folder, sizeof folder, "%ls", gIconSetting);
-  fprintf(f, "\n%sappIconsFolder: ", kHelpIcons);
-  yamlPut(f, folder);
-  fprintf(f, "\n\n%ssteamChangesGHelperModes: %s\n\n%s", kHelpSteam, gSteamModes ? "true" : "false", kHelpGameModes);
-  fputs(gGameModeCount ? "steamGameModes:\n" : "steamGameModes: {}\n", f);
-  for (int i = 0; i < gGameModeCount; i++) {
-    fputs("  ", f);
-    yamlPut(f, gGameNames[i]);
-    fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
-  }
-  fprintf(f, "\n%sturnKeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%s", kHelpVideo,
-          gVideoBacklight ? "true" : "false", kHelpGamepad);
-  fprintf(f, "turnKeyboardBacklightOffForGamepadGames: %s\n\n", gGamepadBacklight ? "true" : "false");
-  fprintf(f, "%sbtd700DefaultMode: %s\n\n%sbtd700GamingModeForSteamGames: %s\n\n%sbtd700Connection: %s\n\n%s",
-          kHelpBtdMode, kBtdModes[gBtdDefaultMode], kHelpBtdGames, gBtdGaming ? "true" : "false", kHelpBtdConnection,
-          kBtdConnections[gBtdConnection], kHelpRemaps);
+  fprintf(f, "%s\n%s%srunAtStartup: %s\n\n%srunAsAdministrator: %s\n\n%scheckForUpdatesOnStart: %s\n\n", kHelpTop,
+          kSecGeneral, kHelpStartup, gRunAtStartup ? "true" : "false", kHelpAdmin, gRunAsAdmin ? "true" : "false",
+          kHelpUpdates, gCheckUpdates ? "true" : "false");
+  fprintf(f, "%s%sthreeFingerDrag: %s\n\n%sthreeFingerDragJumpThreshold: %s\n\n", kSecDrag, kHelpDrag,
+          gThreeFingerDrag ? "true" : "false", kHelpJump, jump);
+  fprintf(f, "%s%s", kSecRemaps, kHelpRemaps);
   AcquireSRWLockShared(&gRemapLock);
   fputs(gRemapCount ? "keyRemaps:\n" : "keyRemaps: {}\n", f);
   for (int i = 0; i < gRemapCount; i++) {
@@ -4180,6 +4205,25 @@ static void settingsWrite(void) {
     fputc('\n', f);
   }
   ReleaseSRWLockShared(&gRemapLock);
+  fprintf(f, "\n%s%s", kSecTbColors, kHelpTbColors);
+  tbPutColors(f);
+  char folder[MAX_PATH];
+  snprintf(folder, sizeof folder, "%ls", gIconSetting);
+  fprintf(f, "\n%s%sappIconsFolder: ", kSecIcons, kHelpIcons);
+  yamlPut(f, folder);
+  fprintf(f, "\n\n%s%ssteamChangesGHelperModes: %s\n\n%s", kSecSteam, kHelpSteam, gSteamModes ? "true" : "false",
+          kHelpGameModes);
+  fputs(gGameModeCount ? "steamGameModes:\n" : "steamGameModes: {}\n", f);
+  for (int i = 0; i < gGameModeCount; i++) {
+    fputs("  ", f);
+    yamlPut(f, gGameNames[i]);
+    fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
+  }
+  fprintf(f, "\n%s%sturnKeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%sturnKeyboardBacklightOffForGamepadGames: %s\n\n",
+          kSecBacklight, kHelpVideo, gVideoBacklight ? "true" : "false", kHelpGamepad, gGamepadBacklight ? "true" : "false");
+  fprintf(f, "%s%sbtd700DefaultMode: %s\n\n%sbtd700GamingModeForSteamGames: %s\n\n%sbtd700Connection: %s\n", kSecBtd,
+          kHelpBtdMode, kBtdModes[gBtdDefaultMode], kHelpBtdGames, gBtdGaming ? "true" : "false", kHelpBtdConnection,
+          kBtdConnections[gBtdConnection]);
   fclose(f);
   markOwnWrite(path);
 }
@@ -4284,30 +4328,6 @@ static void settingsSetGameMode(const char *game, int mode) {
   markOwnWrite(path);
 }
 
-// Adds a setting (with its explanation) to the file without touching the rest: before
-// the line starting with "before", or at the end.
-static void settingsInsertLine(const char *help, const char *line, const char *before) {
-  wchar_t path[MAX_PATH];
-  if (!settingsPath(path)) return;
-  static char text[65536];
-  FILE *f = _wfopen(path, L"rb");
-  size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
-  if (f) fclose(f);
-  text[n] = 0;
-  char *at = NULL;
-  for (char *l = text; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL)
-    if (!strncmp(l, before, strlen(before))) { at = l; break; }
-  f = _wfopen(path, L"wb");
-  if (!f) return;
-  if (at) {
-    fwrite(text, 1, (size_t)(at - text), f);
-    fprintf(f, "%s%s\n\n%s", help, line, at);
-  } else {
-    fprintf(f, "%s%s%s%s%s\n", text, n && text[n - 1] != '\n' ? "\n" : "", n ? "\n" : "", help, line);
-  }
-  fclose(f);
-  markOwnWrite(path);
-}
 
 
 // Applies parsed settings. userEdit: the user saved the file, so confirm the changes.
@@ -4365,35 +4385,7 @@ static void settingsApply(Settings *st, bool userEdit) {
   // From an older version: add missing settings (and the explanation), drop removed ones.
   // Settings added since: insert just those, keeping the user's file (and comments) as is.
   int missing = FOUND_ALL & ~st->found;
-  if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD |
-                                                                 FOUND_BTD_MODE | FOUND_BTD_GAMING | FOUND_BTD_CONNECTION | FOUND_DRAG))) {
-    if (missing & FOUND_UPDATES)
-      settingsInsertLine(kHelpUpdates, "checkForUpdatesOnStart: true", "# Protection against touchpads");
-    if (missing & FOUND_JUMP)
-      settingsInsertLine(kHelpJump, "threeFingerDragJumpThreshold: 0", "# Key remaps");
-    if (missing & FOUND_TBCOLORS)
-      settingsInsertLine(kHelpTbColors, "titleBarColors: {}", "# Key remaps");
-    if (missing & FOUND_ICONS)
-      settingsInsertLine(kHelpIcons, "appIconsFolder: \"\"", "# Key remaps");
-    if (missing & FOUND_STEAM)
-      settingsInsertLine(kHelpSteam, "steamChangesGHelperModes: true", "# Key remaps");
-    if (missing & FOUND_GAMEMODES)
-      settingsInsertLine(kHelpGameModes, "steamGameModes: {}", "# Key remaps");
-    if (missing & FOUND_VIDEO)
-      settingsInsertLine(kHelpVideo, "turnKeyboardBacklightOffOnFullscreenVideoPlayback: true", "# Key remaps");
-    if (missing & FOUND_DRAG)
-      settingsInsertLine(kHelpDrag, "threeFingerDrag: true", "# Protection against touchpads");
-    if (missing & FOUND_GAMEPAD)
-      settingsInsertLine(kHelpGamepad, "turnKeyboardBacklightOffForGamepadGames: true", "# Key remaps");
-    if (missing & FOUND_BTD_MODE)
-      settingsInsertLine(kHelpBtdMode, "btd700DefaultMode: highQuality", "# Key remaps");
-    if (missing & FOUND_BTD_GAMING)
-      settingsInsertLine(kHelpBtdGames, "btd700GamingModeForSteamGames: true", "# Key remaps");
-    if (missing & FOUND_BTD_CONNECTION)
-      settingsInsertLine(kHelpBtdConnection, "btd700Connection: keep", "# Key remaps");
-  } else if (missing || (st->found & FOUND_OBSOLETE)) {
-    settingsWrite();
-  }
+  if (missing || (st->found & FOUND_OBSOLETE)) settingsWrite();  // values kept, missing ones at their default
 
   if (st->skipped[0]) {
     _snwprintf(gSettingsError, 256, L"Skipped %hs. The other settings are applied.", st->skipped);
@@ -4418,7 +4410,8 @@ static void settingsDefaults(Settings *st) {
 static bool settingsDocsCurrent(const char *text) {
   static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpJump, kHelpTbColors,
                                        kHelpIcons, kHelpSteam, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
-                                       kHelpBtdGames, kHelpBtdConnection, kHelpRemaps };
+                                       kHelpBtdGames, kHelpBtdConnection, kHelpRemaps, kSecGeneral, kSecDrag,
+                                       kSecRemaps, kSecTbColors, kSecIcons, kSecSteam, kSecBacklight, kSecBtd };
   static char plain[65536];  // without the \r an editor may have added
   size_t o = 0;
   for (const char *c = text; *c && o < sizeof plain - 1; c++)
