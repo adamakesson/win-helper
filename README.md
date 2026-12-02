@@ -20,7 +20,8 @@ Small Windows background app with a set of tweaks for a Windows laptop:
   (see [Key remaps](#key-remaps)).
 - **Ctrl+click and Alt+click** give a plain right-click, and a three-finger drag started
   with Ctrl or Alt held is a right-button drag.
-- **Plex**: a dark title bar for the Plex app, and library scans as soon as files are added
+- **Plex**: a dark title bar for the Plex app, Bluetooth audio that stays in sync after
+  pausing, and library scans as soon as files are added
   (see [Plex](#plex)).
 - **App icons**: replace any app's icon with your own (see [App icons](#app-icons)).
 - **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
@@ -140,6 +141,21 @@ The Plex app keeps a light title bar even when Windows is in dark mode. Win-Help
 its windows a dark one, the way Mica For Everyone does, in the color set by
 `plexTitleBarColor` (`"#1C1C1C"` by default; `""` leaves Plex as it is). Text and buttons
 turn white or black, whichever is readable on the color. Windows 11 only.
+
+### Bluetooth audio sync
+
+With Bluetooth headphones, Plex's audio can go out of sync after you pause or skip:
+Plex closes the audio stream, and the headphones reconnect with a different delay.
+Win-Helper adds `audio-stream-silence=yes` to Plex's player settings
+(`%LOCALAPPDATA%\Plex\mpv.conf`, and Plex HTPC's), so Plex plays silence while paused
+instead and the delay stays the same (`plexKeepAudioOpenWhilePaused`, on by default).
+
+- Only that line is added, with a comment saying Win-Helper added it; the rest of the
+  file stays as it is. If the file already sets `audio-stream-silence`, it's left alone.
+- On a new PC, the line is added as soon as Plex creates its folder.
+- It applies to all audio devices; on speakers or wired headphones it makes no audible
+  difference. Plex reads the file when it starts.
+- `plexKeepAudioOpenWhilePaused: false` takes out the line Win-Helper added.
 
 ### Library scans
 
@@ -292,6 +308,7 @@ checkForUpdatesOnStart: true
 threeFingerDrag: true
 threeFingerDragJumpThreshold: 0
 plexTitleBarColor: "#1C1C1C"
+plexKeepAudioOpenWhilePaused: true
 plexScanOnFileChanges: true
 appIconsFolder: ""
 steamChangesGHelperModes: true
@@ -319,6 +336,7 @@ your values (comments you added yourself are replaced too).
 | `threeFingerDrag` | Three-finger drag on or off. `true` by default |
 | `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
 | `plexTitleBarColor` | Title bar color for the Plex app, see [Plex](#plex). `"#1C1C1C"` by default, `""` for none |
+| `plexKeepAudioOpenWhilePaused` | Keep Plex's audio stream open while paused, so Bluetooth audio stays in sync, see [Bluetooth audio sync](#bluetooth-audio-sync). `true` by default |
 | `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
 | `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (on the power brick) and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |

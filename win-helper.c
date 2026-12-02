@@ -3694,6 +3694,90 @@ static void plexUpdate(void) {
   }
 }
 
+// ---------------------------------------------------------------- Plex: audio stream while paused
+//
+// "plexKeepAudioOpenWhilePaused": Plex's player (mpv) gets audio-stream-silence=yes in
+// %LOCALAPPDATA%\Plex\mpv.conf (and Plex HTPC's), so it plays silence while paused or
+// seeking instead of closing the audio stream: Bluetooth headphones stay connected and
+// keep the same delay, and audio doesn't drift out of sync after a pause. Only that line
+// (marked with a comment) is added or removed; the rest of the file is left alone. If Plex
+// isn't installed yet, its folder appearing in %LOCALAPPDATA% is watched for.
+
+static bool gPlexAudio = true;  // settings.yaml: plexKeepAudioOpenWhilePaused
+static HANDLE gLocalAppDataWatch = INVALID_HANDLE_VALUE;
+#define MPV_MARK "# Added by Win-Helper (plexKeepAudioOpenWhilePaused): keeps Bluetooth audio in sync after pausing"
+
+// Does the line set audio-stream-silence (to anything)?
+static bool mpvSilenceLine(const char *line) {
+  while (*line == ' ' || *line == '\t') line++;
+  return !strncmp(line, "audio-stream-silence", 20);
+}
+
+// Brings one mpv.conf in line with the setting. Returns whether its folder exists.
+static bool mpvFix(const wchar_t *dir) {
+  if (GetFileAttributesW(dir) == INVALID_FILE_ATTRIBUTES) return false;
+  wchar_t path[MAX_PATH];
+  _snwprintf(path, MAX_PATH, L"%ls\\mpv.conf", dir);
+  static char text[65536], out[65536 + 256];
+  FILE *f = _wfopen(path, L"rb");
+  size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
+  if (f) fclose(f);
+  text[n] = 0;
+  bool has = false;  // a line setting audio-stream-silence (ours or the user's)
+  for (char *l = text; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL)
+    if (mpvSilenceLine(l)) has = true;
+  size_t o = 0;
+  if (gPlexAudio && !has) {  // add it at the end
+    memcpy(out, text, n);
+    o = n;
+    if (o && out[o - 1] != '\n') out[o++] = '\n';
+    o += (size_t)snprintf(out + o, sizeof out - o, "%s%s\naudio-stream-silence=yes\n", o ? "\n" : "", MPV_MARK);
+    LOG("Plex: audio-stream-silence added to %ls\n", path);
+  } else if (!gPlexAudio && strstr(text, MPV_MARK)) {  // take out our comment and the line after it
+    char *mark = strstr(text, MPV_MARK), *after = strchr(mark, '\n');
+    after = after ? after + 1 : mark + strlen(mark);
+    if (mpvSilenceLine(after)) {
+      char *next = strchr(after, '\n');
+      after = next ? next + 1 : after + strlen(after);
+    }
+    char *start = mark;
+    if (start > text + 1 && start[-1] == '\n' && start[-2] == '\n') start--;  // and the blank line before it
+    memcpy(out, text, (size_t)(start - text));
+    o = (size_t)(start - text);
+    size_t rest = strlen(after);
+    memcpy(out + o, after, rest);
+    o += rest;
+    LOG("Plex: audio-stream-silence taken out of %ls\n", path);
+  } else {
+    return true;  // nothing to change
+  }
+  f = _wfopen(path, L"wb");
+  if (f) {
+    fwrite(out, 1, o, f);
+    fclose(f);
+  }
+  return true;
+}
+
+// At startup, after loading settings, and when %LOCALAPPDATA% gets a new folder.
+static void mpvUpdate(void) {
+  if (!gWnd) return;
+  const wchar_t *local = _wgetenv(L"LOCALAPPDATA");
+  if (!local) return;
+  wchar_t plex[MAX_PATH], htpc[MAX_PATH];
+  _snwprintf(plex, MAX_PATH, L"%ls\\Plex", local);
+  _snwprintf(htpc, MAX_PATH, L"%ls\\Plex HTPC", local);
+  bool a = mpvFix(plex), b = mpvFix(htpc);
+  // Watch for Plex being installed later (while it matters).
+  bool watch = gPlexAudio && !a && !b;
+  if (watch && gLocalAppDataWatch == INVALID_HANDLE_VALUE)
+    gLocalAppDataWatch = FindFirstChangeNotificationW(local, FALSE, FILE_NOTIFY_CHANGE_DIR_NAME);
+  if (!watch && gLocalAppDataWatch != INVALID_HANDLE_VALUE) {
+    FindCloseChangeNotification(gLocalAppDataWatch);
+    gLocalAppDataWatch = INVALID_HANDLE_VALUE;
+  }
+}
+
 // ---------------------------------------------------------------- title bar colors
 //
 // Plex's windows ("plexTitleBarColor"; the code handles a list of apps) get a title bar in its color, set from
@@ -4035,9 +4119,10 @@ static void debugFinish(void) {
 #define FOUND_BTD_CONNECTION 262144
 #define FOUND_DRAG    524288
 #define FOUND_PLEX_SCAN 1048576
+#define FOUND_PLEX_AUDIO 2097152
 #define FOUND_ALL     (FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | \
                        FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_MODE | FOUND_BTD_GAMING | \
-                       FOUND_BTD_CONNECTION | FOUND_DRAG | FOUND_PLEX_SCAN)
+                       FOUND_BTD_CONNECTION | FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
@@ -4049,7 +4134,7 @@ typedef struct {
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
   char iconFolder[MAX_PATH];
-  bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, legacyTb;
+  bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
   int btdDefaultMode, btdConnection;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
@@ -4274,6 +4359,9 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       }
       if (*value) tbAddApp(st, "Plex.exe", c, lineNo, err, errLen);
       st->found |= FOUND_TBCOLORS;
+    } else if (!strcmp(key, "plexKeepAudioOpenWhilePaused")) {
+      if (!yamlBool(value, &st->plexAudio)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_PLEX_AUDIO;
     } else if (!strcmp(key, "plexScanOnFileChanges")) {
       if (!yamlBool(value, &st->plexScan)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_PLEX_SCAN;
@@ -4449,6 +4537,12 @@ static const char kHelpPlexColor[] =
   "#   \"\"        leave it as Plex draws it.\n"
   "#   a color   \"#RRGGBB\", with the quotes, like \"#1C1C1C\". Text and buttons turn white or\n"
   "#             black, whichever is readable on it. Windows 11 only.\n";
+static const char kHelpPlexAudio[] =
+  "# Plex audio over Bluetooth:\n"
+  "#   true   Plex keeps the audio stream open while a video is paused or you skip (it plays\n"
+  "#          silence), so Bluetooth headphones stay connected and audio doesn't go out of\n"
+  "#          sync afterwards. Win-Helper adds audio-stream-silence=yes to Plex's mpv.conf.\n"
+  "#   false  Win-Helper leaves mpv.conf alone (and takes out the line it added).\n";
 static const char kHelpPlexScan[] =
   "# Scanning Plex libraries when files change (Plex Media Server on this PC):\n"
   "#   true   when files are added, removed or renamed in a library's folder, Win-Helper asks\n"
@@ -4553,8 +4647,8 @@ static void settingsWrite(void) {
   char color[16] = "\"\"";
   if (plex >= 0)
     snprintf(color, sizeof color, "\"#%02X%02X%02X\"", GetRValue(gTbColors[plex]), GetGValue(gTbColors[plex]), GetBValue(gTbColors[plex]));
-  fprintf(f, "\n\n%s%splexTitleBarColor: %s\n\n%splexScanOnFileChanges: %s\n", kSecPlex, kHelpPlexColor, color,
-          kHelpPlexScan, gPlexScan ? "true" : "false");
+  fprintf(f, "\n\n%s%splexTitleBarColor: %s\n\n%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n", kSecPlex,
+          kHelpPlexColor, color, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false");
   fprintf(f, "\n%s%ssteamChangesGHelperModes: %s\n\n%s", kSecSteam, kHelpSteam, gSteamModes ? "true" : "false",
           kHelpGameModes);
   fputs(gGameModeCount ? "steamGameModes:\n" : "steamGameModes: {}\n", f);
@@ -4715,6 +4809,10 @@ static void settingsApply(Settings *st, bool userEdit) {
   bool gamepadChanged = st->gamepadBacklight != gGamepadBacklight;
   gGamepadBacklight = st->gamepadBacklight;
   if (gamepadChanged) gamepadUpdate();
+  if (st->plexAudio != gPlexAudio) {
+    gPlexAudio = st->plexAudio;
+    mpvUpdate();
+  }
   if (st->plexScan != gPlexScan) {
     gPlexScan = st->plexScan;
     plexUpdate();
@@ -4749,7 +4847,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = true;  // for anything the file leaves out
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = true;  // for anything the file leaves out
   st->tbAppCount = 1;  // plexTitleBarColor: "#1C1C1C"
   snprintf(st->tbApps[0], 64, "Plex.exe");
   st->tbColors[0] = RGB(0x1C, 0x1C, 0x1C);
@@ -4760,7 +4858,7 @@ static void settingsDefaults(Settings *st) {
 // Are all of this version's explanations in the file? (Its own comments may be anywhere.)
 static bool settingsDocsCurrent(const char *text) {
   static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpJump, kHelpPlexColor,
-                                       kHelpPlexScan,
+                                       kHelpPlexAudio, kHelpPlexScan,
                                        kHelpIcons, kHelpSteam, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
                                        kHelpBtdGames, kHelpBtdConnection, kHelpRemaps, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecIcons, kSecSteam, kSecBacklight, kSecBtd };
@@ -5297,6 +5395,7 @@ static int run(void) {
   gamepadUpdate();
   btdUpdate();
   plexUpdate();
+  mpvUpdate();
   titleBarsUpdate();  // the first settingsLoad ran before there was a window, and this one
                       // skips the unchanged file: title bars wouldn't be colored until an edit
   settingsWatchStart();
@@ -5322,17 +5421,24 @@ static int run(void) {
 
   MSG m;
   for (bool running = true; running;) {
-    HANDLE watch[4];
+    HANDLE watch[5];
     DWORD handles = 0;
     int settingsAt = -1, iconsAt = -1, steamAt = -1, gHelperAt = -1;
     if (gSettingsWatch != INVALID_HANDLE_VALUE) { settingsAt = handles; watch[handles++] = gSettingsWatch; }
     if (gIconWatch != INVALID_HANDLE_VALUE) { iconsAt = handles; watch[handles++] = gIconWatch; }
     if (gSteamKeyEvent) { steamAt = handles; watch[handles++] = gSteamKeyEvent; }
     if (gGHelperProcess) { gHelperAt = handles; watch[handles++] = gGHelperProcess; }
+    int localAt = -1;
+    if (gLocalAppDataWatch != INVALID_HANDLE_VALUE) { localAt = handles; watch[handles++] = gLocalAppDataWatch; }
     DWORD r = MsgWaitForMultipleObjects(handles, watch, FALSE, INFINITE, QS_ALLINPUT);
     if (settingsAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)settingsAt) {  // something in %APPDATA%\Win-Helper changed:
       SetTimer(gWnd, TIMER_SETTINGS, 150, NULL);  // look once the editor has finished writing
       FindNextChangeNotification(gSettingsWatch);
+      continue;
+    }
+    if (localAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)localAt) {  // a new folder in %LOCALAPPDATA%: Plex installed?
+      FindNextChangeNotification(gLocalAppDataWatch);
+      mpvUpdate();
       continue;
     }
     if (gHelperAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)gHelperAt) {  // G-Helper quit
