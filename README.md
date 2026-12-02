@@ -27,6 +27,8 @@ Small Windows background app with a set of tweaks for a Windows laptop:
   (see [Keyboard backlight](#keyboard-backlight)).
 - **Steam and G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on
   (on the power brick) and games run in turbo (see [Steam and G-Helper](#steam-and-g-helper)).
+- **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
+  mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 
 ## Three-finger drag
 
@@ -222,6 +224,32 @@ disconnects (or turns off).
   library.
 - `turnKeyboardBacklightOffForGamepadGames: false` turns it off.
 
+## Sennheiser BTD 700
+
+The [Sennheiser BTD 700](https://www.sennheiser-hearing.com/products/btd-700) Bluetooth
+dongle forgets its mode when it loses power. Win-Helper sets it whenever the dongle is
+plugged in, the laptop starts or wakes up, and switches it to **gaming mode** (low
+latency) while a Steam game is running, back to the default mode when the game ends.
+
+```yaml
+btd700DefaultMode: highQuality
+btd700GamingModeForSteamGames: true
+btd700Connection: keep
+```
+
+- `btd700DefaultMode`: `highQuality` (the best sound, normal latency; the dongle's own
+  default), `gaming` (lower latency, somewhat lower sound quality) or `broadcast`
+  (Auracast, to any number of nearby Auracast headphones or speakers).
+- `btd700GamingModeForSteamGames`: `true` for gaming mode while a Steam game runs,
+  `false` to keep the default mode.
+- `btd700Connection`: `keep` (the dongle decides), `classic` (classic Bluetooth, aptX
+  codecs) or `leAudio` (Bluetooth LE Audio, LC3; often lower latency).
+- If you change the mode with the dongle's button, Win-Helper leaves it until the next
+  game starts or ends. Without the dongle, these settings do nothing.
+- Win-Helper talks to the dongle the way Sennheiser's Dongle Control app does. The
+  protocol details come from [btd700ctl](https://github.com/sobalap/btd700ctl) by sobalap,
+  a Linux driver for the dongle; Win-Helper's code is its own.
+
 ## Setup
 
 1. In **Settings → Bluetooth & devices → Touchpad**, set three-finger swipes and taps to
@@ -254,12 +282,17 @@ steamChangesGHelperModes: true
 steamGameModes: {}
 turnKeyboardBacklightOffOnFullscreenVideoPlayback: true
 turnKeyboardBacklightOffForGamepadGames: true
+btd700DefaultMode: highQuality
+btd700GamingModeForSteamGames: true
+btd700Connection: keep
 keyRemaps:
   Ctrl+D: Delete
   # ... the other key remaps
 ```
 
-The file has a comment above every setting explaining it.
+The file has a comment above every setting explaining it and its values. When a new
+version of Win-Helper changes those explanations, it updates them in your file and keeps
+your values (comments you added yourself are replaced too).
 
 | Setting | Meaning |
 |---|---|
@@ -272,6 +305,9 @@ The file has a comment above every setting explaining it.
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
 | `turnKeyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
 | `turnKeyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
+| `btd700DefaultMode` | Sennheiser BTD 700 dongle mode outside Steam games: `highQuality` (default), `gaming` or `broadcast`, see [Sennheiser BTD 700](#sennheiser-btd-700) |
+| `btd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
+| `btd700Connection` | BTD 700 connection type: `keep` (default), `classic` or `leAudio` |
 | `appIconsFolder` | Folder with replacement app icons, see [App icons](#app-icons). `""` (the default) means `%APPDATA%\Win-Helper\icons`. Environment variables like `%USERPROFILE%` work |
 | `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
 

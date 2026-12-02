@@ -135,6 +135,7 @@
 #define TIMER_GAMEPADS 10
 #define TIMER_APPBAR 11
 #define TIMER_GHELPER_UP 12
+#define TIMER_BTD_WAKE 13
 #define TIMER_UPDATE_CHECK 5
 #define UPDATE_CHECK_DELAY_MS 30000  // after starting: give the network time to come up after login
 #define TASK_NAME L"Win-Helper"
@@ -180,6 +181,7 @@ static void settingsWrite(void);
 static void settingsSetBool(const char *name, bool value);
 static void quit(void);
 static void videoEvaluate(void);
+static void btdApply(bool full);
 static void gamepadBacklightEvaluate(void);
 static void videoQuit(void);
 static void updateCheck(bool silent);
@@ -2691,6 +2693,7 @@ static void steamGameChanged(DWORD id) {
   if (!id) gSteamGameDir[0] = 0;
   steamEcoCheck();
   gamepadBacklightEvaluate();
+  btdApply(false);
 }
 
 static DWORD steamRunningGame(void) {
@@ -3166,6 +3169,168 @@ static void gamepadUpdate(void) {
   gamepadsChanged();
 }
 
+// ---------------------------------------------------------------- Sennheiser BTD 700
+//
+// The dongle's audio mode (high quality, gaming, broadcast) and connection type, set over
+// its vendor HID interface (VID 3542, PID 3001, usage page FFA2): 64-byte reports, ID
+// 0x34, host commands marked FE, the dongle's answers FF. Protocol details from the
+// btd700ctl project (github.com/sobalap/btd700ctl, which got them from Sennheiser's Dongle
+// Control app); this is a separate implementation.
+// Set when the dongle appears (plugged in, start, wake) and when a Steam game starts or
+// ends; on a thread of its own, since the dongle takes a moment to answer.
+
+#define BTD_MODE_HIGH_QUALITY 0
+#define BTD_MODE_GAMING 1
+#define BTD_MODE_BROADCAST 2
+#define BTD_CONNECTION_KEEP 0
+#define BTD_CONNECTION_CLASSIC 1
+#define BTD_CONNECTION_LE 2
+static const char *const kBtdModes[3] = { "highQuality", "gaming", "broadcast" };
+static const char *const kBtdConnections[3] = { "keep", "classic", "leAudio" };
+
+static int gBtdDefaultMode = BTD_MODE_HIGH_QUALITY;   // settings.yaml: btd700DefaultMode
+static bool gBtdGaming = true;                        // settings.yaml: btd700GamingModeForSteamGames
+static int gBtdConnection = BTD_CONNECTION_KEEP;      // settings.yaml: btd700Connection
+static HANDLE gBtdWake;
+static volatile LONG gBtdWanted = -1;                 // the mode to set (-1: nothing to do)
+static volatile LONG gBtdFull;                        // also the connection type (the dongle just appeared)
+static bool gBtdPresent;
+
+// The dongle's control interface, or INVALID_HANDLE_VALUE. outLen: its output report size.
+static HANDLE btdOpen(USHORT *outLen, USHORT *inLen) {
+  GUID hidGuid;
+  HidD_GetHidGuid(&hidGuid);
+  HDEVINFO set = SetupDiGetClassDevsW(&hidGuid, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+  if (set == INVALID_HANDLE_VALUE) return INVALID_HANDLE_VALUE;
+  HANDLE found = INVALID_HANDLE_VALUE;
+  SP_DEVICE_INTERFACE_DATA iface = { .cbSize = sizeof iface };
+  for (DWORD i = 0; found == INVALID_HANDLE_VALUE && SetupDiEnumDeviceInterfaces(set, NULL, &hidGuid, i, &iface); i++) {
+    static BYTE detailBuf[1024];
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)detailBuf;
+    detail->cbSize = sizeof *detail;
+    if (!SetupDiGetDeviceInterfaceDetailW(set, &iface, detail, sizeof detailBuf, NULL, NULL)) continue;
+    HANDLE h = CreateFileW(detail->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (h == INVALID_HANDLE_VALUE) continue;
+    HIDD_ATTRIBUTES attr = { .Size = sizeof attr };
+    PHIDP_PREPARSED_DATA pre;
+    HIDP_CAPS caps = { 0 };
+    bool ok = HidD_GetAttributes(h, &attr) && attr.VendorID == 0x3542 && attr.ProductID == 0x3001 &&
+              HidD_GetPreparsedData(h, &pre);
+    if (ok) {
+      ok = HidP_GetCaps(pre, &caps) == HIDP_STATUS_SUCCESS && caps.UsagePage == 0xFFA2 && caps.Usage == 0x01 &&
+           caps.OutputReportByteLength >= 6;
+      HidD_FreePreparsedData(pre);
+    }
+    if (ok) {
+      found = h;
+      *outLen = caps.OutputReportByteLength;
+      *inLen = caps.InputReportByteLength;
+    } else {
+      CloseHandle(h);
+    }
+  }
+  SetupDiDestroyDeviceInfoList(set);
+  return found;
+}
+
+// Sends a command and waits (up to a second) for its answer; resp gets it (64 bytes).
+static bool btdCommand(HANDLE h, USHORT outLen, USHORT inLen, BYTE cmd, const BYTE *args, BYTE argLen, BYTE *resp) {
+  BYTE out[256] = { 0x34, 0xFE, cmd, argLen };
+  if (outLen > sizeof out || argLen > 60) return false;
+  memcpy(out + 4, args, argLen);
+  OVERLAPPED ov = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
+  DWORD done = 0;
+  bool ok = WriteFile(h, out, outLen, NULL, &ov) || GetLastError() == ERROR_IO_PENDING;
+  ok = ok && GetOverlappedResultEx(h, &ov, &done, 1000, FALSE);
+  if (!ok) CancelIoEx(h, &ov);
+  for (int tries = 0; ok && tries < 10; tries++) {  // answers; the dongle may send events in between
+    BYTE in[256] = { 0 };
+    ResetEvent(ov.hEvent);
+    if (!ReadFile(h, in, inLen <= sizeof in ? inLen : sizeof in, NULL, &ov) && GetLastError() != ERROR_IO_PENDING) { ok = false; break; }
+    if (!GetOverlappedResultEx(h, &ov, &done, 1000, FALSE)) { CancelIoEx(h, &ov); ok = false; break; }
+    if (done >= 4 && in[0] == 0x34 && in[1] == 0xFF && in[2] == cmd) {
+      if (resp) memcpy(resp, in, 64);
+      CloseHandle(ov.hEvent);
+      return true;
+    }
+  }
+  CloseHandle(ov.hEvent);
+  return false;
+}
+
+static DWORD WINAPI btdThread(void *arg) {
+  (void)arg;
+  for (;;) {
+    WaitForSingleObject(gBtdWake, INFINITE);
+    LONG mode = InterlockedExchange(&gBtdWanted, -1);
+    bool full = InterlockedExchange(&gBtdFull, 0) != 0;
+    if (mode < 0) continue;
+    USHORT outLen = 0, inLen = 0;
+    HANDLE h = btdOpen(&outLen, &inLen);
+    if (h == INVALID_HANDLE_VALUE) { LOG("BTD 700: not found\n"); continue; }
+    BYTE resp[64] = { 0 };
+    int curMode = -1, transport = BTD_CONNECTION_CLASSIC;
+    if (btdCommand(h, outLen, inLen, 0x01 /* get audio mode */, NULL, 0, resp) && resp[3] >= 2) {
+      curMode = resp[4];
+      transport = resp[5];
+    }
+    // The connection type: from the settings when the dongle just appeared, otherwise as it is.
+    int wantTransport = full && gBtdConnection != BTD_CONNECTION_KEEP ? gBtdConnection : transport;
+    if (wantTransport < BTD_CONNECTION_CLASSIC || wantTransport > BTD_CONNECTION_LE) wantTransport = BTD_CONNECTION_CLASSIC;
+    if (curMode == mode && wantTransport == transport) {
+      LOG("BTD 700: already %s\n", kBtdModes[mode]);
+    } else {
+      BYTE args[2] = { (BYTE)mode, (BYTE)wantTransport };
+      bool ok = btdCommand(h, outLen, inLen, 0x02 /* set audio mode */, args, 2, NULL);
+      LOG("BTD 700: %s, %s connection%s\n", kBtdModes[mode], wantTransport == BTD_CONNECTION_LE ? "LE Audio" : "classic",
+          ok ? "" : " (no answer)");
+    }
+    CloseHandle(h);
+  }
+  return 0;
+}
+
+// The mode for now: gaming during a Steam game (if wanted), else the default.
+static void btdApply(bool full) {
+  if (!gWnd || !gBtdWake) return;
+  LONG mode = gSteamGame && gBtdGaming ? BTD_MODE_GAMING : gBtdDefaultMode;
+  if (full) InterlockedExchange(&gBtdFull, 1);
+  InterlockedExchange(&gBtdWanted, mode);
+  SetEvent(gBtdWake);
+}
+
+// Is the dongle plugged in? (cheap: the device list, not opening it)
+static bool btdPresent(void) {
+  USHORT o, i;
+  HANDLE h = btdOpen(&o, &i);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  CloseHandle(h);
+  return true;
+}
+
+// Devices changed: set everything when the dongle has just appeared.
+static void btdDevicesChanged(void) {
+  bool now = btdPresent();
+  if (now && !gBtdPresent) {
+    LOG("BTD 700: plugged in\n");
+    btdApply(true);
+  }
+  gBtdPresent = now;
+}
+
+// At startup and after loading settings.
+static void btdUpdate(void) {
+  if (!gWnd) return;
+  if (!gBtdWake) {
+    gBtdWake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    HANDLE t = CreateThread(NULL, 0, btdThread, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+  }
+  gBtdPresent = btdPresent();
+  if (gBtdPresent) btdApply(true);
+}
+
 // ---------------------------------------------------------------- title bar colors
 //
 // Windows of the apps in "titleBarColors" get a title bar in that app's color, set from
@@ -3502,8 +3667,12 @@ static void debugFinish(void) {
 #define FOUND_GAMEMODES 8192
 #define FOUND_VIDEO   16384
 #define FOUND_GAMEPAD 32768
+#define FOUND_BTD_MODE 65536
+#define FOUND_BTD_GAMING 131072
+#define FOUND_BTD_CONNECTION 262144
 #define FOUND_ALL     (FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | \
-                       FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD)
+                       FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_MODE | FOUND_BTD_GAMING | \
+                       FOUND_BTD_CONNECTION)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
@@ -3515,7 +3684,8 @@ typedef struct {
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
   char iconFolder[MAX_PATH];
-  bool steamModes, videoBacklight, gamepadBacklight;
+  bool steamModes, videoBacklight, gamepadBacklight, btdGaming;
+  int btdDefaultMode, btdConnection;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
   int gameModeCount;
@@ -3687,7 +3857,22 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     }
 
     inRemaps = inColors = inBalanced = inGameModes = false;
-    if (!strcmp(key, "turnKeyboardBacklightOffForGamepadGames")) {
+    if (!strcmp(key, "btd700DefaultMode") || !strcmp(key, "btd700Connection")) {
+      bool isMode = key[6] == 'D';
+      const char *const *names = isMode ? kBtdModes : kBtdConnections;
+      int v = -1;
+      for (int i = 0; i < 3; i++)
+        if (!_stricmp(value, names[i])) v = i;
+      if (v < 0) {
+        snprintf(err, errLen, "%s must be %s, %s or %s (line %d)", key, names[0], names[1], names[2], lineNo);
+        return false;
+      }
+      if (isMode) { st->btdDefaultMode = v; st->found |= FOUND_BTD_MODE; }
+      else { st->btdConnection = v; st->found |= FOUND_BTD_CONNECTION; }
+    } else if (!strcmp(key, "btd700GamingModeForSteamGames")) {
+      if (!yamlBool(value, &st->btdGaming)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_BTD_GAMING;
+    } else if (!strcmp(key, "turnKeyboardBacklightOffForGamepadGames")) {
       if (!yamlBool(value, &st->gamepadBacklight)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_GAMEPAD;
     } else if (!strcmp(key, "turnKeyboardBacklightOffOnFullscreenVideoPlayback")) {
@@ -3750,72 +3935,122 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
 // Explanations written above each setting (the file is rewritten only on first run and
 // when converting from an older version; otherwise your own edits and comments stay).
 static const char kHelpTop[] =
-  "# Win-Helper settings. Changes apply as soon as you save this file.\n";
+  "# Win-Helper settings. Changes apply as soon as you save this file. If something in it\n"
+  "# is wrong, a notification says what, and the rest still applies.\n";
 static const char kHelpStartup[] =
-  "# Start Win-Helper when you log in: true or false.\n";
+  "# Start Win-Helper when you log in:\n"
+  "#   true   start it at login.\n"
+  "#   false  only start it yourself (Start menu > Win-Helper).\n";
 static const char kHelpAdmin[] =
-  "# Run with admin rights, so it also works in admin windows: true or false.\n";
+  "# Admin rights:\n"
+  "#   true   run with admin rights, so remaps and three-finger drag also work in apps that\n"
+  "#          run as administrator. Asks for permission once, then starts without asking.\n"
+  "#   false  run without admin rights. Admin windows don't get remaps or three-finger drag.\n";
 static const char kHelpUpdates[] =
-  "# When Win-Helper starts, check GitHub for a newer version and offer to install it: true or false.\n";
+  "# Updates:\n"
+  "#   true   shortly after Win-Helper starts, check GitHub for a newer version, and offer\n"
+  "#          to install it if there is one.\n"
+  "#   false  only check when you choose Check for updates in the tray menu.\n";
 static const char kHelpJump[] =
-  "# Some touchpads briefly report a much bigger movement than the real one, mostly when a\n"
-  "# drag starts fast, which makes the cursor jump. A sudden change of more than this many mm\n"
-  "# between two touchpad reports is held back until it's clear whether it was real. It never\n"
-  "# limits how fast you can drag. 0 (the default) turns this off. If your cursor jumps when\n"
-  "# you start a drag fast, try 2.\n";
+  "# Protection against touchpads that briefly report a much bigger movement than the real\n"
+  "# one (mostly when a drag starts fast), which makes the cursor jump during a three-finger\n"
+  "# drag:\n"
+  "#   0       off (the default).\n"
+  "#   a size  in mm, like 2: a sudden change of more than this between two touchpad\n"
+  "#           reports is held back until it's clear whether it was real. It never limits\n"
+  "#           how fast you can drag. Try 2 if the cursor jumps when you start a drag fast.\n";
 static const char kHelpSteam[] =
-  "# While G-Helper is running, Steam changes its modes:\n"
-  "# - on the power brick (not USB-C or battery), the GPU is turned on (Standard mode) while\n"
-  "#   a Steam window is open, so it's ready before you start a game. When Steam's windows\n"
-  "#   are closed (or you unplug) and no game is running, it goes back to Eco after 5\n"
-  "#   seconds, if it was in Eco before;\n"
-  "# - a running Steam game gets turbo (or its mode in steamGameModes), and the mode you\n"
-  "#   had before comes back when it ends.\n"
-  "# Modes you change yourself in G-Helper meanwhile are kept. false turns this off.\n";
+  "# Steam and G-Helper (the ASUS laptop app), while G-Helper is running:\n"
+  "#   true   - on the power brick (not USB-C or battery), the GPU is turned on (Standard\n"
+  "#            mode) while a Steam window is open, so it's ready before you start a game.\n"
+  "#            It goes back to Eco 5 seconds after Steam's windows are closed (or you\n"
+  "#            unplug) and no game is running, if it was in Eco before.\n"
+  "#          - a running Steam game gets turbo (or its mode in steamGameModes), and the\n"
+  "#            mode you had before comes back when it ends.\n"
+  "#          Modes you change yourself in G-Helper meanwhile are kept.\n"
+  "#   false  leave G-Helper alone.\n";
 static const char kHelpVideo[] =
-  "# Turns the keyboard backlight off while a video plays in fullscreen, in any app that\n"
-  "# shows up in the Windows media controls (Plex, YouTube in Chrome or Edge, VLC, ...),\n"
-  "# and back on (to G-Helper's brightness) when you pause, leave fullscreen or switch to\n"
-  "# another window. ASUS laptops (TUF and ROG).\n";
+  "# Keyboard backlight during fullscreen videos (ASUS laptops, TUF and ROG):\n"
+  "#   true   off while a video plays in fullscreen, in any app that shows up in the\n"
+  "#          Windows media controls (Plex, YouTube in Chrome or Edge, VLC, ...). Back on,\n"
+  "#          at G-Helper's brightness, when you pause, leave fullscreen or switch window.\n"
+  "#   false  leave the backlight alone.\n";
 static const char kHelpGamepad[] =
-  "# Turns the keyboard backlight off while a Steam game's window is in front and a gamepad\n"
-  "# is connected, and back on when you switch to another window, the game ends or the\n"
-  "# gamepad disconnects. ASUS laptops (TUF and ROG).\n";
+  "# Keyboard backlight during gamepad games (ASUS laptops, TUF and ROG):\n"
+  "#   true   off while a Steam game's window is in front and a gamepad is connected. Back\n"
+  "#          on when you switch to another window, the game ends or the gamepad\n"
+  "#          disconnects.\n"
+  "#   false  leave the backlight alone.\n";
 static const char kHelpGameModes[] =
-  "# Performance modes for specific Steam games. Win-Helper fills this in by itself: when\n"
-  "# you switch G-Helper to another mode while a game is running, that mode is used for the\n"
-  "# game from then on. You can also edit it: the game's name in Steam (or its app ID), then\n"
-  "# silent, balanced, turbo, custom1 or custom2. Games not listed get turbo. Like:\n"
+  "# G-Helper performance modes for specific Steam games. Win-Helper fills this in by\n"
+  "# itself: when you switch G-Helper to another mode while a game is running, that mode is\n"
+  "# used for the game from then on. One indented line per game:\n"
+  "#   the game   its name in Steam (in quotes if it contains a :), or its Steam app ID.\n"
+  "#              The debug log shows both when a game starts.\n"
+  "#   the mode   silent, balanced, turbo, custom1 or custom2 (G-Helper's custom modes 3 and 4).\n"
+  "# Like:\n"
   "#   steamGameModes:\n"
   "#     \"Total War: SHOGUN 2\": balanced\n"
-  "# {} means none.\n";
+  "# Games not listed get turbo. {} means none. Delete a line to make that game use turbo again.\n";
 static const char kHelpIcons[] =
-  "# Folder with replacement app icons, each named after the app's program file (see Task\n"
-  "# Manager > Details): Plex.ico or Plex.png replaces the icon of Plex.exe, in its windows\n"
-  "# and in its shortcuts (Start menu, taskbar pins, desktop). Adding or removing an icon\n"
-  "# applies at once. \"\" means the icons folder next to this file.\n";
+  "# Replacement app icons: a folder with icons named after the app they replace.\n"
+  "#   \"\"         the icons folder next to this file.\n"
+  "#   a folder   like \"C:\\Users\\you\\Icons\". %USERPROFILE% and similar work.\n"
+  "# Name each icon after the app's program file (see Task Manager > Details): Plex.ico or\n"
+  "# Plex.png replaces the icon of Plex.exe, in its windows and in its shortcuts (Start\n"
+  "# menu, taskbar pins, desktop). Adding, changing or removing an icon applies at once.\n";
 static const char kHelpTbColors[] =
   "# Title bar colors for apps, such as apps that keep a light title bar in dark mode. One\n"
-  "# indented line each: the app's program file name (see Task Manager > Details), then the\n"
-  "# color as \"#RRGGBB\" with the quotes. Text and buttons turn white or black, whichever is\n"
-  "# readable on that color. Windows 11 only. Like:\n"
+  "# indented line per app:\n"
+  "#   the app   its program file name, as shown in Task Manager > Details, like Plex.exe.\n"
+  "#   a color   \"#RRGGBB\", with the quotes. Text and buttons turn white or black, whichever\n"
+  "#             is readable on it.\n"
+  "# Like:\n"
   "#   titleBarColors:\n"
   "#     Plex.exe: \"#1C1C1C\"\n"
-  "# {} means none.\n";
+  "# {} means none. Windows 11 only.\n";
+static const char kHelpBtdMode[] =
+  "# Sennheiser BTD 700 Bluetooth dongle. Win-Helper sets these whenever the dongle is\n"
+  "# plugged in (or the laptop starts or wakes up), since the dongle forgets them when it\n"
+  "# loses power. Without the dongle they do nothing.\n"
+  "\n"
+  "# The dongle's mode when no Steam game is running:\n"
+  "#   highQuality  the best sound the headphones support (aptX Lossless or Adaptive, or LC3),\n"
+  "#                with normal Bluetooth latency. The dongle's own default.\n"
+  "#   gaming       lower latency (about 30-100 ms, depending on the headphones), so sound\n"
+  "#                keeps up with the picture in games, at somewhat lower sound quality.\n"
+  "#   broadcast    Auracast: sends the sound to any number of nearby Auracast headphones\n"
+  "#                or speakers at once, instead of to one paired pair of headphones.\n";
+static const char kHelpBtdGames[] =
+  "# The dongle's mode while a Steam game is running:\n"
+  "#   true   gaming (low latency), so sound keeps up with the picture. When the game ends,\n"
+  "#          the dongle goes back to btd700DefaultMode.\n"
+  "#   false  btd700DefaultMode, games or not.\n";
+static const char kHelpBtdConnection[] =
+  "# How the dongle connects to the headphones:\n"
+  "#   keep     let the dongle decide (its default: the best connection both support).\n"
+  "#   classic  classic Bluetooth, with the aptX codecs (aptX Lossless, Adaptive and so on).\n"
+  "#   leAudio  Bluetooth LE Audio, with the LC3 codec: often lower latency, for headphones\n"
+  "#            that support it.\n";
 static const char kHelpRemaps[] =
-  "# Key remaps, one indented line each:  keys you press: keys sent instead\n"
-  "#   Write keys as modifiers joined with +, then one key: Ctrl+Shift+7\n"
-  "#   Modifiers: Ctrl, Alt, Shift, Win\n"
-  "#   Keys: A-Z, 0-9, F1-F24, Delete, Backspace, Enter, Tab, Esc, Space, Left, Right,\n"
-  "#         Up, Down, Home, End, PageUp, PageDown, Insert, PrintScreen, or a character\n"
-  "#         that has its own key on your keyboard layout, like < or ´ (+ is written Ctrl++)\n"
-  "#   Keys containing # or : need quotes: \"Ctrl+#\": Delete\n"
-  "#   In the keys you press, Ctrl also means the left Windows key, and Win can't be used.\n"
-  "#   Alt is the plain Alt key: AltGr always keeps typing its characters.\n"
-  "#   A remap only happens with exactly those modifiers held: Ctrl+D isn't Ctrl+Shift+D.\n"
-  "#   Delete keyRemaps to get its default remaps back; keyRemaps: {} turns them all off.\n"
-  "#   Always on, not changeable here: the left Windows key is Ctrl, left Alt+W is the\n"
-  "#   Windows key, and Ctrl+click or Alt+click is a right-click.\n";
+  "# Key remaps: shortcuts that send other keys. One indented line per remap:\n"
+  "#   the keys you press   modifiers joined with +, then one key, like Ctrl+Shift+7.\n"
+  "#   the keys sent        the same way, like Delete or Win+Shift+S.\n"
+  "# Like:\n"
+  "#   keyRemaps:\n"
+  "#     Ctrl+D: Delete\n"
+  "# Writing keys:\n"
+  "#   modifiers   Ctrl, Alt, Shift, Win. In the keys you press, Ctrl also means the left\n"
+  "#               Windows key, and Win can't be used. Alt is the plain Alt key: AltGr always\n"
+  "#               keeps typing its characters.\n"
+  "#   keys        A-Z, 0-9, F1-F24, Delete, Backspace, Enter, Tab, Esc, Space, Left, Right,\n"
+  "#               Up, Down, Home, End, PageUp, PageDown, Insert, PrintScreen, or a character\n"
+  "#               that has its own key on your keyboard layout, like < or ´ (+ is written\n"
+  "#               Ctrl++). Keys containing # or : need quotes: \"Ctrl+#\": Delete\n"
+  "# A remap only happens with exactly those modifiers held: Ctrl+D isn't Ctrl+Shift+D.\n"
+  "# {} turns them all off; delete keyRemaps to get the default remaps back.\n"
+  "# Always on, not changeable here: the left Windows key is Ctrl, left Alt+W is the\n"
+  "# Windows key, and Ctrl+click or Alt+click is a right-click.\n";
 
 // Writes a key or value, quoted only if YAML would otherwise misread it.
 static void yamlPut(FILE *f, const char *text) {
@@ -3873,7 +4108,10 @@ static void settingsWrite(void) {
   }
   fprintf(f, "\n%sturnKeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%s", kHelpVideo,
           gVideoBacklight ? "true" : "false", kHelpGamepad);
-  fprintf(f, "turnKeyboardBacklightOffForGamepadGames: %s\n\n%s", gGamepadBacklight ? "true" : "false", kHelpRemaps);
+  fprintf(f, "turnKeyboardBacklightOffForGamepadGames: %s\n\n", gGamepadBacklight ? "true" : "false");
+  fprintf(f, "%sbtd700DefaultMode: %s\n\n%sbtd700GamingModeForSteamGames: %s\n\n%sbtd700Connection: %s\n\n%s",
+          kHelpBtdMode, kBtdModes[gBtdDefaultMode], kHelpBtdGames, gBtdGaming ? "true" : "false", kHelpBtdConnection,
+          kBtdConnections[gBtdConnection], kHelpRemaps);
   AcquireSRWLockShared(&gRemapLock);
   fputs(gRemapCount ? "keyRemaps:\n" : "keyRemaps: {}\n", f);
   for (int i = 0; i < gRemapCount; i++) {
@@ -4053,6 +4291,11 @@ static void settingsApply(Settings *st, bool userEdit) {
   bool gamepadChanged = st->gamepadBacklight != gGamepadBacklight;
   gGamepadBacklight = st->gamepadBacklight;
   if (gamepadChanged) gamepadUpdate();
+  bool btdChanged = st->btdDefaultMode != gBtdDefaultMode || st->btdGaming != gBtdGaming || st->btdConnection != gBtdConnection;
+  gBtdDefaultMode = st->btdDefaultMode;
+  gBtdGaming = st->btdGaming;
+  gBtdConnection = st->btdConnection;
+  if (btdChanged && gBtdPresent) btdApply(true);
   LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
       "threeFingerDragJumpThreshold %.1f, %d title bar colors, %d key remaps\n", gRunAtStartup, gRunAsAdmin, gCheckUpdates,
       gJumpMm, gTbAppCount, gRemapCount);
@@ -4060,9 +4303,10 @@ static void settingsApply(Settings *st, bool userEdit) {
   // From an older version: add missing settings (and the explanation), drop removed ones.
   // Settings added since: insert just those, keeping the user's file (and comments) as is.
   int missing = FOUND_ALL & ~st->found;
-  if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD))) {
+  if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD |
+                                                                 FOUND_BTD_MODE | FOUND_BTD_GAMING | FOUND_BTD_CONNECTION))) {
     if (missing & FOUND_UPDATES)
-      settingsInsertLine(kHelpUpdates, "checkForUpdatesOnStart: true", "# Some touchpads briefly report");
+      settingsInsertLine(kHelpUpdates, "checkForUpdatesOnStart: true", "# Protection against touchpads");
     if (missing & FOUND_JUMP)
       settingsInsertLine(kHelpJump, "threeFingerDragJumpThreshold: 0", "# Key remaps");
     if (missing & FOUND_TBCOLORS)
@@ -4077,6 +4321,12 @@ static void settingsApply(Settings *st, bool userEdit) {
       settingsInsertLine(kHelpVideo, "turnKeyboardBacklightOffOnFullscreenVideoPlayback: true", "# Key remaps");
     if (missing & FOUND_GAMEPAD)
       settingsInsertLine(kHelpGamepad, "turnKeyboardBacklightOffForGamepadGames: true", "# Key remaps");
+    if (missing & FOUND_BTD_MODE)
+      settingsInsertLine(kHelpBtdMode, "btd700DefaultMode: highQuality", "# Key remaps");
+    if (missing & FOUND_BTD_GAMING)
+      settingsInsertLine(kHelpBtdGames, "btd700GamingModeForSteamGames: true", "# Key remaps");
+    if (missing & FOUND_BTD_CONNECTION)
+      settingsInsertLine(kHelpBtdConnection, "btd700Connection: keep", "# Key remaps");
   } else if (missing || (st->found & FOUND_OBSOLETE)) {
     settingsWrite();
   }
@@ -4095,10 +4345,25 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = true;  // for anything the file leaves out
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = true;  // for anything the file leaves out
   st->jump = 0;  // off: only some touchpads need it
 }
 
+
+// Are all of this version's explanations in the file? (Its own comments may be anywhere.)
+static bool settingsDocsCurrent(const char *text) {
+  static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpJump, kHelpTbColors,
+                                       kHelpIcons, kHelpSteam, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
+                                       kHelpBtdGames, kHelpBtdConnection, kHelpRemaps };
+  static char plain[65536];  // without the \r an editor may have added
+  size_t o = 0;
+  for (const char *c = text; *c && o < sizeof plain - 1; c++)
+    if (*c != '\r') plain[o++] = *c;
+  plain[o] = 0;
+  for (size_t i = 0; i < sizeof helps / sizeof *helps; i++)
+    if (!strstr(plain, helps[i])) return false;
+  return true;
+}
 
 static size_t readSmallFile(const wchar_t *path, char *text, size_t size) {
   FILE *f = _wfopen(path, L"rb");
@@ -4135,6 +4400,10 @@ static void settingsLoad(bool userEdit) {
     _snwprintf(gSettingsError, 256, L"settings.yaml has a mistake: %hs. Keeping the previous settings.", err);
     if (gWnd) { trayNotify(L"Win-Helper settings not applied", gSettingsError); gSettingsError[0] = 0; }
     return;
+  }
+  if (!settingsDocsCurrent(text)) {  // explanations from an older version: rewritten, values kept
+    LOG("settings: updating the explanations in settings.yaml\n");
+    st.found |= FOUND_OBSOLETE;
   }
   settingsApply(&st, userEdit);
 }
@@ -4456,7 +4725,8 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_STEAM_ECO) { steamEcoTimer(); return 0; }
       if (wp == TIMER_GHELPER_UP) { gHelperCatchUp(); return 0; }
       if (wp == TIMER_APPBAR) { KillTimer(w, TIMER_APPBAR); videoUpdate(); return 0; }
-      if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); return 0; }
+      if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); btdDevicesChanged(); return 0; }
+      if (wp == TIMER_BTD_WAKE) { KillTimer(w, TIMER_BTD_WAKE); if ((gBtdPresent = btdPresent())) btdApply(true); return 0; }
       if (wp == TIMER_BACKLIGHT) { KillTimer(w, TIMER_BACKLIGHT); if (gBacklightOff) backlightSet(0); return 0; }
       if (wp == TIMER_STEAM_WINDOWS) { KillTimer(w, TIMER_STEAM_WINDOWS); steamRecheck(); return 0; }
       if (wp == TIMER_UPDATE_CHECK) { KillTimer(w, TIMER_UPDATE_CHECK); if (gCheckUpdates) updateCheck(true); return 0; }
@@ -4476,6 +4746,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       // G-Helper sets the backlight again after these: turn it off again after it.
       if ((wp == PBT_APMPOWERSTATUSCHANGE || wp == PBT_APMRESUMEAUTOMATIC) && gBacklightOff)
         SetTimer(w, TIMER_BACKLIGHT, 2000, NULL);
+      if (wp == PBT_APMRESUMEAUTOMATIC) SetTimer(w, TIMER_BTD_WAKE, 3000, NULL);  // the dongle lost power while asleep
       return TRUE;
     case WM_DEVICECHANGE:
       if (wp == DBT_DEVNODES_CHANGED) SetTimer(w, TIMER_GAMEPADS, 1000, NULL);
@@ -4615,6 +4886,7 @@ static int run(void) {
   steamUpdate();
   videoUpdate();
   gamepadUpdate();
+  btdUpdate();
   titleBarsUpdate();  // the first settingsLoad ran before there was a window, and this one
                       // skips the unchanged file: title bars wouldn't be colored until an edit
   settingsWatchStart();
