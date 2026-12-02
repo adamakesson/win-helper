@@ -93,6 +93,7 @@
 // ---------------------------------------------------------------- preferences
 
 #define DRAG_FINGERS              3      // fingers that start a drag
+static bool gThreeFingerDrag = true;      // settings.yaml: threeFingerDrag
 #define START_THRESHOLD_MM        1.0    // group movement before the button goes down
 #define RELEASE_DELAY_MS          450    // grace period to lift and re-place fingers
 #define CANCEL_MOVE_PX            2      // cursor movement during the grace period that drops immediately
@@ -149,6 +150,7 @@
 #define ID_SETTINGS 104
 #define ID_UPDATE 105
 #define ID_AUTOUPDATE 107
+#define ID_BTD_MODE 110  // 110-112: the BTD 700 modes
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Win-Helper"
 #define WM_UPDATE_RESULT (WM_APP + 5)
 #define WM_DEBUG_ESCAPE (WM_APP + 6)
@@ -784,6 +786,7 @@ static void processFrame(const Contact *all, int n, int scanTime) {
   if (count == DRAG_FINGERS) {
     switch (gState) {
       case IDLE:
+        if (!gThreeFingerDrag) break;  // turned off in the settings
         gState = ARMED;
         gArmX = gArmY = 0;
         break;
@@ -1373,6 +1376,28 @@ static void quit(void) {
   DestroyWindow(gWnd);
 }
 
+// A Precision Touchpad plugged in? (Its HID collection: digitizer page, touchpad usage.)
+static bool precisionTouchpadPresent(void) {
+  UINT count = 0;
+  if (GetRawInputDeviceList(NULL, &count, sizeof(RAWINPUTDEVICELIST)) != 0 || !count) return false;
+  RAWINPUTDEVICELIST *list = malloc(count * sizeof *list);
+  bool found = false;
+  UINT n = list ? GetRawInputDeviceList(list, &count, sizeof *list) : (UINT)-1;
+  for (UINT i = 0; n != (UINT)-1 && i < n && !found; i++) {
+    if (list[i].dwType != RIM_TYPEHID) continue;
+    RID_DEVICE_INFO info = { .cbSize = sizeof info };
+    UINT size = sizeof info;
+    found = GetRawInputDeviceInfoW(list[i].hDevice, RIDI_DEVICEINFO, &info, &size) != (UINT)-1 &&
+            info.hid.usUsagePage == 0x0D && info.hid.usUsage == 0x05;
+  }
+  free(list);
+  return found;
+}
+
+static void btdSetDefaultMode(int mode);
+static int gBtdDefaultMode;  // (defined with the BTD 700 code)
+static bool gBtdPresent;
+
 static void showTrayMenu(void) {
   POINT p;
   GetCursorPos(&p);
@@ -1392,12 +1417,23 @@ static void showTrayMenu(void) {
   AppendMenuW(menu, MF_STRING | (gRunAsAdmin ? MF_CHECKED : 0), ID_ADMIN, L"Run as administrator");
   AppendMenuW(menu, MF_STRING | (gCheckUpdates ? MF_CHECKED : 0), ID_AUTOUPDATE, L"Check for updates on start");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  if (gBtdPresent) {  // only with the dongle plugged in
+    static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"BTD 700 mode");
+    for (int i = 0; i < 3; i++)
+      AppendMenuW(menu, MF_STRING, ID_BTD_MODE + i, names[i]);
+    CheckMenuRadioItem(menu, ID_BTD_MODE, ID_BTD_MODE + 2, ID_BTD_MODE + gBtdDefaultMode, MF_BYCOMMAND);
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  }
+  if (gThreeFingerDrag && precisionTouchpadPresent()) {
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Three-finger drag");
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status);    // pointer speed
+    AppendMenuW(menu, MF_STRING, ID_RELEARN, L"Relearn pointer speed");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  }
   AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit settings");
   AppendMenuW(menu, MF_STRING | (gUpdateBusy ? MF_GRAYED : 0), ID_UPDATE,
               gPendingTag[0] ? install : gUpdateBusy ? L"Checking for updates..." : L"Check for updates");
-  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status);      // pointer speed
-  AppendMenuW(menu, MF_STRING, ID_RELEARN, L"Relearn pointer speed");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, MF_STRING, ID_DEBUG, gDebugOn ? L"Finish debug mode (Esc, saves log to desktop)" : L"Start debug mode");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -1413,6 +1449,7 @@ static void showTrayMenu(void) {
     gCheckUpdates = !gCheckUpdates;
     settingsSetBool("checkForUpdatesOnStart", gCheckUpdates);
   }
+  if (cmd >= ID_BTD_MODE && cmd <= ID_BTD_MODE + 2) btdSetDefaultMode(cmd - ID_BTD_MODE);
   if (cmd == ID_SETTINGS) settingsEdit();
   if (cmd == ID_UPDATE) { if (gPendingTag[0]) updateInstallPending(); else updateCheck(false); }
   if (cmd == ID_DEBUG) { if (gDebugOn) debugFinish(); else debugStart(); }
@@ -3300,6 +3337,16 @@ static void btdApply(bool full) {
   SetEvent(gBtdWake);
 }
 
+static void settingsSetValue(const char *name, const char *value);
+
+// Tray menu: a new default mode, written to settings.yaml and set now (a running Steam
+// game keeps gaming mode, if that's on, until it ends).
+static void btdSetDefaultMode(int mode) {
+  gBtdDefaultMode = mode;
+  settingsSetValue("btd700DefaultMode", kBtdModes[mode]);
+  btdApply(false);
+}
+
 // Is the dongle plugged in? (cheap: the device list, not opening it)
 static bool btdPresent(void) {
   USHORT o, i;
@@ -3670,9 +3717,10 @@ static void debugFinish(void) {
 #define FOUND_BTD_MODE 65536
 #define FOUND_BTD_GAMING 131072
 #define FOUND_BTD_CONNECTION 262144
+#define FOUND_DRAG    524288
 #define FOUND_ALL     (FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | \
                        FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_MODE | FOUND_BTD_GAMING | \
-                       FOUND_BTD_CONNECTION)
+                       FOUND_BTD_CONNECTION | FOUND_DRAG)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
@@ -3684,7 +3732,7 @@ typedef struct {
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
   char iconFolder[MAX_PATH];
-  bool steamModes, videoBacklight, gamepadBacklight, btdGaming;
+  bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag;
   int btdDefaultMode, btdConnection;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
@@ -3857,7 +3905,10 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     }
 
     inRemaps = inColors = inBalanced = inGameModes = false;
-    if (!strcmp(key, "btd700DefaultMode") || !strcmp(key, "btd700Connection")) {
+    if (!strcmp(key, "threeFingerDrag")) {
+      if (!yamlBool(value, &st->threeFingerDrag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_DRAG;
+    } else if (!strcmp(key, "btd700DefaultMode") || !strcmp(key, "btd700Connection")) {
       bool isMode = key[6] == 'D';
       const char *const *names = isMode ? kBtdModes : kBtdConnections;
       int v = -1;
@@ -3951,6 +4002,12 @@ static const char kHelpUpdates[] =
   "#   true   shortly after Win-Helper starts, check GitHub for a newer version, and offer\n"
   "#          to install it if there is one.\n"
   "#   false  only check when you choose Check for updates in the tray menu.\n";
+static const char kHelpDrag[] =
+  "# Three-finger drag on Precision Touchpads (put three fingers down and move to drag, as\n"
+  "# if holding the left button):\n"
+  "#   true   on.\n"
+  "#   false  off: three fingers do what Windows does with them (set that up in Settings >\n"
+  "#          Bluetooth & devices > Touchpad > Three-finger gestures).\n";
 static const char kHelpJump[] =
   "# Protection against touchpads that briefly report a much bigger movement than the real\n"
   "# one (mostly when a drag starts fast), which makes the cursor jump during a three-finger\n"
@@ -4091,9 +4148,10 @@ static void settingsWrite(void) {
   char jump[32];
   snprintf(jump, sizeof jump, gJumpMm == floor(gJumpMm) ? "%.0f" : "%g", gJumpMm);
   fprintf(f, "%s\n%srunAtStartup: %s\n\n%srunAsAdministrator: %s\n\n%scheckForUpdatesOnStart: %s\n\n"
-             "%sthreeFingerDragJumpThreshold: %s\n\n%s",
+             "%sthreeFingerDrag: %s\n\n%sthreeFingerDragJumpThreshold: %s\n\n%s",
           kHelpTop, kHelpStartup, gRunAtStartup ? "true" : "false", kHelpAdmin, gRunAsAdmin ? "true" : "false",
-          kHelpUpdates, gCheckUpdates ? "true" : "false", kHelpJump, jump, kHelpTbColors);
+          kHelpUpdates, gCheckUpdates ? "true" : "false", kHelpDrag, gThreeFingerDrag ? "true" : "false", kHelpJump, jump,
+          kHelpTbColors);
   tbPutColors(f);
   char folder[MAX_PATH];
   snprintf(folder, sizeof folder, "%ls", gIconSetting);
@@ -4126,9 +4184,9 @@ static void settingsWrite(void) {
   markOwnWrite(path);
 }
 
-// Changes one true/false setting in place, keeping the rest of the file (comments,
-// order, your own formatting) as it is. Falls back to rewriting the file.
-static void settingsSetBool(const char *name, bool value) {
+// Changes one setting's value in place, keeping the rest of the file (comments, order,
+// your own formatting) as it is. Falls back to rewriting the file.
+static void settingsSetValue(const char *name, const char *value) {
   wchar_t path[MAX_PATH];
   if (!settingsPath(path)) return;
   static char text[65536];
@@ -4148,7 +4206,7 @@ static void settingsSetBool(const char *name, bool value) {
     f = _wfopen(path, L"wb");
     if (!f) return;
     fwrite(text, 1, (size_t)(v - text), f);
-    fputs(value ? "true" : "false", f);
+    fputs(value, f);
     fputs(v + oldLen, f);
     fclose(f);
     markOwnWrite(path);
@@ -4156,6 +4214,8 @@ static void settingsSetBool(const char *name, bool value) {
   }
   settingsWrite();
 }
+
+static void settingsSetBool(const char *name, bool value) { settingsSetValue(name, value ? "true" : "false"); }
 
 // Sets one game's line under steamGameModes, leaving the rest of the file as it is.
 static void settingsSetGameMode(const char *game, int mode) {
@@ -4291,6 +4351,8 @@ static void settingsApply(Settings *st, bool userEdit) {
   bool gamepadChanged = st->gamepadBacklight != gGamepadBacklight;
   gGamepadBacklight = st->gamepadBacklight;
   if (gamepadChanged) gamepadUpdate();
+  if (gThreeFingerDrag && !st->threeFingerDrag && gWnd) PostMessageW(gWnd, WM_CANCEL_DRAG, 0, 0);  // turned off mid-drag
+  gThreeFingerDrag = st->threeFingerDrag;
   bool btdChanged = st->btdDefaultMode != gBtdDefaultMode || st->btdGaming != gBtdGaming || st->btdConnection != gBtdConnection;
   gBtdDefaultMode = st->btdDefaultMode;
   gBtdGaming = st->btdGaming;
@@ -4304,7 +4366,7 @@ static void settingsApply(Settings *st, bool userEdit) {
   // Settings added since: insert just those, keeping the user's file (and comments) as is.
   int missing = FOUND_ALL & ~st->found;
   if (!(st->found & FOUND_OBSOLETE) && missing && !(missing & ~(FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD |
-                                                                 FOUND_BTD_MODE | FOUND_BTD_GAMING | FOUND_BTD_CONNECTION))) {
+                                                                 FOUND_BTD_MODE | FOUND_BTD_GAMING | FOUND_BTD_CONNECTION | FOUND_DRAG))) {
     if (missing & FOUND_UPDATES)
       settingsInsertLine(kHelpUpdates, "checkForUpdatesOnStart: true", "# Protection against touchpads");
     if (missing & FOUND_JUMP)
@@ -4319,6 +4381,8 @@ static void settingsApply(Settings *st, bool userEdit) {
       settingsInsertLine(kHelpGameModes, "steamGameModes: {}", "# Key remaps");
     if (missing & FOUND_VIDEO)
       settingsInsertLine(kHelpVideo, "turnKeyboardBacklightOffOnFullscreenVideoPlayback: true", "# Key remaps");
+    if (missing & FOUND_DRAG)
+      settingsInsertLine(kHelpDrag, "threeFingerDrag: true", "# Protection against touchpads");
     if (missing & FOUND_GAMEPAD)
       settingsInsertLine(kHelpGamepad, "turnKeyboardBacklightOffForGamepadGames: true", "# Key remaps");
     if (missing & FOUND_BTD_MODE)
@@ -4345,14 +4409,14 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = true;  // for anything the file leaves out
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = true;  // for anything the file leaves out
   st->jump = 0;  // off: only some touchpads need it
 }
 
 
 // Are all of this version's explanations in the file? (Its own comments may be anywhere.)
 static bool settingsDocsCurrent(const char *text) {
-  static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpJump, kHelpTbColors,
+  static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpJump, kHelpTbColors,
                                        kHelpIcons, kHelpSteam, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
                                        kHelpBtdGames, kHelpBtdConnection, kHelpRemaps };
   static char plain[65536];  // without the \r an editor may have added

@@ -45,6 +45,7 @@ Small Windows background app with a set of tweaks for a Windows laptop:
   real (some touchpads briefly report several times the real movement when a drag starts
   fast; see `threeFingerDragJumpThreshold` in [Settings](#settings)). None of this limits
   how fast you can drag.
+- `threeFingerDrag: false` in [Settings](#settings) turns it off.
 
 **Credit:** Win-Helper's three-finger drag is inspired by
 [ThreeFingerDragOnWindows](https://github.com/ClementGre/ThreeFingerDragOnWindows) by
@@ -244,6 +245,8 @@ btd700Connection: keep
   `false` to keep the default mode.
 - `btd700Connection`: `keep` (the dongle decides), `classic` (classic Bluetooth, aptX
   codecs) or `leAudio` (Bluetooth LE Audio, LC3; often lower latency).
+- While the dongle is plugged in, the tray menu has a **BTD 700 mode** section to choose
+  the default mode (it changes `btd700DefaultMode` in the settings file).
 - If you change the mode with the dongle's button, Win-Helper leaves it until the next
   game starts or ends. Without the dongle, these settings do nothing.
 - Win-Helper talks to the dongle the way Sennheiser's Dongle Control app does. The
@@ -275,6 +278,7 @@ startup and update options can also be switched from the tray menu, which update
 runAtStartup: true
 runAsAdministrator: true
 checkForUpdatesOnStart: true
+threeFingerDrag: true
 threeFingerDragJumpThreshold: 0
 titleBarColors: {}
 appIconsFolder: ""
@@ -299,6 +303,7 @@ your values (comments you added yourself are replaced too).
 | `runAtStartup` | Start Win-Helper when you log in |
 | `runAsAdministrator` | Run with admin rights, so it also works in admin windows. Uses a scheduled task (`Win-Helper`), so there's no prompt at login or when starting it from the Start menu. Turning it on asks for admin rights once |
 | `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
+| `threeFingerDrag` | Three-finger drag on or off. `true` by default |
 | `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
 | `titleBarColors` | Apps whose title bar gets a color, see [Title bar colors](#title-bar-colors). `{}` (the default) means none |
 | `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (on the power brick) and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
