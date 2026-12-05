@@ -1581,7 +1581,7 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_STEAM, gSteamModes, L"Change modes for Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
-  if (gBtdPresent) {
+  {  // always: it can be set before the dongle is plugged in
     addHeader(settings, L"BTD 700");
     addToggle(settings, ID_BTDGAMING, gBtdGaming, L"Gaming mode for Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
