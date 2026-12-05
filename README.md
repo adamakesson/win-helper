@@ -27,7 +27,7 @@ Small Windows background app with a set of tweaks for a Windows computer:
 - **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
   mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 - **Nothing/CMF earphones**: battery levels, noise cancellation and low lag mode for Nothing
-  and CMF earbuds and headphones from the tray menu, low lag mode during Steam games, and a
+  and CMF earbuds and headphones from a tray icon of their own, low lag mode during Steam games, and a
   low battery warning
   (see [Nothing/CMF earphones](#nothingcmf-earphones)).
 
@@ -46,7 +46,7 @@ Small Windows background app with a set of tweaks for a Windows computer:
   real (some touchpads briefly report several times the real movement when a drag starts
   fast; see `threeFingerDragJumpThreshold` in [Settings](#settings)). None of this limits
   how fast you can drag.
-- Tray icon → **Settings** → **Three-finger drag** → **Enabled** turns it on or off (`threeFingerDrag` in
+- Tray icon → **Three-finger drag** → **Enabled** turns it on or off (`threeFingerDrag` in
   [Settings](#settings)). The learned pointer speeds are kept while it's off.
 
 **Credit:** Win-Helper's three-finger drag is inspired by
@@ -56,8 +56,7 @@ and contains none of its code.
 
 ## Key remaps
 
-Key remaps has three parts, turned on and off together with `keyRemapsEnabled` (tray icon →
-**Settings** → **Key remaps** → **Enabled**). Your remaps stay in the settings file while
+Key remaps has three parts, turned on and off together with `keyRemapsEnabled` (tray icon → **Key remaps** → **Enabled**). Your remaps stay in the settings file while
 it's off.
 
 ### Windows keys as Ctrl
@@ -68,14 +67,14 @@ it's off.
   and with other keys it makes Windows-key shortcuts (Alt+W+E opens File Explorer,
   Alt+W+Shift+S takes a screenshot). Windows only lets a physical Windows key lock the PC,
   so Alt+W+L doesn't.
-- `keyRemapsWindowsKeysAsCtrl: false` (tray icon → **Settings** → **Windows keys as Ctrl**)
+- `keyRemapsWindowsKeysAsCtrl: false` (tray icon → **Windows keys as Ctrl**)
   turns this part off: the Windows keys and Alt+W then work normally.
 
 ### Alt+click as right-click
 
 Holding **Alt** while clicking gives apps a plain right-click, and a three-finger drag
 started with Alt held is a right-button drag. `keyRemapsAltClickAsRightClick: false` (tray
-icon → **Settings** → **Alt+click as right-click**) turns this part off. (Ctrl+click, and
+icon → **Alt+click as right-click**) turns this part off. (Ctrl+click, and
 Win+click, which is Ctrl+click, stay as they are.)
 
 ### Shortcuts
@@ -170,7 +169,7 @@ gHelperSteamGameModes:
 
 Win-Helper has a Plex icon built in, which replaces Plex's own icon in the app's
 **windows** (title bar, taskbar button, Alt+Tab) and its **shortcuts** (Start menu,
-taskbar pins, desktop) (`plexAppIcon`, on by default; tray icon → **Settings** →
+taskbar pins, desktop) (`plexAppIcon`, on by default; tray icon →
 **Custom icon**).
 
 - Turning it off gives Plex its own icon back, in its shortcuts too: Win-Helper remembers
@@ -184,7 +183,7 @@ taskbar pins, desktop) (`plexAppIcon`, on by default; tray icon → **Settings**
 
 The Plex app keeps a light title bar even when Windows is in dark mode. Win-Helper gives
 its windows a dark gray one (#1C1C1C) with white text and buttons, the way Mica For
-Everyone does (`plexDarkBarColor`, on by default; tray icon → **Settings** → **Dark title
+Everyone does (`plexDarkBarColor`, on by default; tray icon → **Dark title
 bar**). Windows 11 only.
 
 ### Bluetooth audio sync
@@ -269,7 +268,7 @@ sennheiserBtd700GamingModeForSteamGames: true
 
 - `sennheiserBtd700GamingModeForSteamGames`: `true` for gaming mode while a Steam game runs,
   `false` to leave the mode alone.
-- While the dongle is plugged in, the tray menu has a **Sennheiser BTD 700** section with its current
+- While the dongle is plugged in, the audio icon's menu has a **Sennheiser BTD 700** section with its current
   **Mode** (asked from the dongle): High quality, Gaming (lower latency, somewhat lower
   sound quality) or Broadcast (Auracast, to any number of nearby Auracast headphones or
   speakers). A mode chosen there lasts until the next Steam game starts or ends.
@@ -282,12 +281,13 @@ sennheiserBtd700GamingModeForSteamGames: true
 ## Nothing/CMF earphones
 
 While Nothing or CMF earbuds or headphones are connected to the computer (CMF Buds, Buds Pro,
-Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the tray menu has a
-**Nothing/CMF earphones** section for them, with the device's name under the header:
+Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the audio icon's
+menu (see [Settings](#settings)) has a **Nothing/CMF earphones** section for them, with the
+device's name under the header:
 
 - **Battery:** left, right and case for earbuds (L, R, C), with "(charging)" where they charge; one
   level for headphones. The case only reports its level now and then (while a bud is in
-  it, or just after opening it), and is left out while it doesn't. The levels are also in the tray icon's tooltip.
+  it, or just after opening it), and is left out while it doesn't. The levels are also in the audio icon's tooltip.
 - **Noise cancellation:** on, or noise control off. (If they're in Transparency mode, it
   shows unchecked, and turning it on switches to noise cancellation.)
 - **Low lag mode**, on or off.
@@ -319,22 +319,26 @@ from connecting.
    A notification confirms it's running.
 
 If you decline the UAC prompt, Win-Helper runs from where it is, without admin rights, and
-doesn't ask again; tray icon → **Settings** → **Run as administrator** installs it later.
+doesn't ask again; tray icon → **Run as administrator** installs it later.
 
 Built for Windows 10/11 with a Precision Touchpad.
 
 ## Settings
 
-Tray icon → **Settings** → **Edit settings file** opens `%APPDATA%\Win-Helper\settings.yaml`. Changes apply as
+Tray icon → **Edit settings file** opens `%APPDATA%\Win-Helper\settings.yaml`. Changes apply as
 soon as you save; a notification confirms them, or says what's wrong with the file.
 
-Every on/off setting can also be switched from the tray menu's **Settings** submenu, which
-changes just that value in the file (**Edit settings file** is there too). The main menu holds
-what you switch on the spot and isn't stored: the Sennheiser BTD 700's mode and the Nothing /
-CMF earbuds' or headphones' controls, each shown only while the device is there (the dongle plugged in, the
-earbuds connected). Settings has a section for every
-feature, in the same order as the file, always. Three-finger drag and key remaps each have
-an **Enabled** item; while it's off, the rest of their section is hidden.
+Every on/off setting can also be switched from the tray menu, which changes just that value
+in the file. It has a section for every feature, in the same order as the file, always.
+Three-finger drag and key remaps each have an **Enabled** item; while it's off, the rest
+of their section is hidden.
+
+A second tray icon, the **audio icon** (headphones), shows while Nothing/CMF earphones are
+connected or the Sennheiser BTD 700 is plugged in. Its menu holds what you switch on the
+spot and isn't stored: the earphones' noise cancellation and low lag mode (with their
+battery levels), and the BTD 700's mode. Its tooltip shows the battery levels and the
+dongle's mode. Windows 11 puts a new tray icon in the hidden overflow area (the ^ arrow) at
+first: drag it onto the taskbar to keep it visible.
 
 ```yaml
 runAtStartup: true

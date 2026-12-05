@@ -79,11 +79,35 @@ def save_ico(path, images):
         f.write(head + entries + b''.join(pngs))
 
 
+def headphones(size, color):
+    """The audio tray icon (Win-Helper's second icon, for the earphones and the BTD 700):
+    a thin headband and two filled ear cups, in the same stroke weight as the smiley."""
+    S = size * SS
+    img = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    k = S
+    sw = max(size / 10.7, 1.0) * SS
+    # headband: the upper half of a circle
+    cx, cy, R = 0.5 * k, 0.53 * k, 0.33 * k
+    d.arc([cx - R, cy - R, cx + R, cy + R], 180, 360, fill=color, width=round(sw))
+    # the band's sides down to the cups
+    d.rectangle([cx - R, cy, cx - R + sw, 0.62 * k], fill=color)
+    d.rectangle([cx + R - sw, cy, cx + R, 0.62 * k], fill=color)
+    # ear cups
+    w, top, bottom = 0.17 * k, 0.55 * k, 0.86 * k
+    rr = 0.05 * k
+    d.rounded_rectangle([cx - R - 0.02 * k, top, cx - R - 0.02 * k + w, bottom], rr, fill=color)
+    d.rounded_rectangle([cx + R + 0.02 * k - w, top, cx + R + 0.02 * k, bottom], rr, fill=color)
+    return img.resize((size, size), Image.BOX)
+
+
 tray_sizes = [16, 24, 32]  # the sizes G-Helper's tray icons have, so Windows scales both the same way
 app_sizes = [16, 20, 24, 32, 40, 48, 64, 256]
 save_ico('app.ico', [app_icon(s) for s in app_sizes])
 save_ico('tray-dark.ico', [face(s, (255, 255, 255, 255)) for s in tray_sizes])
 save_ico('tray-light.ico', [face(s, (0, 0, 0, 255)) for s in tray_sizes])
+save_ico('audio-dark.ico', [headphones(s, (255, 255, 255, 255)) for s in tray_sizes])
+save_ico('audio-light.ico', [headphones(s, (0, 0, 0, 255)) for s in tray_sizes])
 
 # preview for checking by eye
 if __name__ == '__main__':
@@ -101,4 +125,6 @@ if __name__ == '__main__':
     prev.alpha_composite(light, (x, 0))
     prev.alpha_composite(app_icon(128), (x + 160, 10))
     prev.alpha_composite(app_icon(32), (x + 200, 170))
+    for i, sz in enumerate((16, 24, 32)):
+        prev.alpha_composite(headphones(sz, (255, 255, 255, 255)).resize((sz * 2, sz * 2), Image.NEAREST), (10 + i * 80, 150))
     prev.save('icon-preview.png')

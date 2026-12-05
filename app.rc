@@ -4,6 +4,8 @@
 1 ICON "app.ico"
 2 ICON "tray-dark.ico"
 3 ICON "tray-light.ico"
+4 ICON "audio-dark.ico"
+5 ICON "audio-light.ico"
 201 ICON "plex.ico"
 
 VS_VERSION_INFO VERSIONINFO

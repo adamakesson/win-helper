@@ -180,6 +180,8 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define WM_VIDEO_PLAYING (WM_APP + 9)  // from the media session thread: wParam playing, lParam the window
 #define WM_SEND_COMBO (WM_APP + 7)
 #define WM_CMF_CHANGED (WM_APP + 11)  // from the CMF Buds thread: their state changed
+#define WM_AUDIO_TRAY (WM_APP + 12)   // the audio icon (earphones, BTD 700) was clicked
+#define WM_AUDIO_CHANGED (WM_APP + 13)  // from the BTD 700 thread: its mode is known or changed
 #define WM_WATCH_UPDATE (WM_APP + 10)  // update the window notifications (not from inside one of them)  // to the remap thread: wParam key, lParam KM_* modifiers
 #define UPDATE_API L"https://api.github.com/repos/adamakesson/win-helper/releases/latest"
 
@@ -258,6 +260,8 @@ static HHOOK gMouseHook;
 static bool gCancelPosted;
 static UINT gTaskbarCreated;
 static NOTIFYICONDATAW gNid;
+static void audioTrayRemove(void);  // the audio icon (with the Nothing/CMF earphones code)
+static void audioTrayUpdate(void);
 static HICON gIcon;
 static volatile HWND gHookWnd;          // remap thread's window
 static volatile bool gPhysCtrl, gPhysAlt;  // physical Ctrl / Alt held (set by the remap thread)
@@ -1407,12 +1411,11 @@ static void quit(void) {
   if (gCurveDirty) curveSave();
   videoQuit();
   Shell_NotifyIconW(NIM_DELETE, &gNid);
+  audioTrayRemove();
   DestroyWindow(gWnd);
 }
 
 
-static void btdSetNow(int mode);
-static int btdCurrentMode(void);
 static bool gBtdPresent;  // (defined with the BTD 700 code)
 // Settings toggled from the tray menu (defined with their features further down).
 static bool gSteamModes, gSteamGpu, gSteamLearn, gVideoBacklight, gGamepadBacklight, gBtdGaming, gPlexAudio;
@@ -1428,9 +1431,7 @@ static void iconsUpdate(void);
 static bool plexDarkBar(void);
 static void plexDarkBarToggle(void);
 static void btdApply(bool full);
-static bool cmfMenu(HMENU menu);            // the CMF Buds section, while they're connected
-static void cmfMenuCommand(int cmd);
-static void cmfGameUpdate(void);
+static void cmfGameUpdate(void);         // the audio icon: shown while earphones or the BTD 700 are there
 
 
 
@@ -1460,7 +1461,7 @@ static void addChoice(HMENU menu, UINT id, bool chosen, const wchar_t *text) {
 static void showTrayMenu(void) {
   POINT p;
   GetCursorPos(&p);
-  HMENU menu = CreatePopupMenu(), settings = CreatePopupMenu();
+  HMENU menu = CreatePopupMenu(), settings = menu;  // the settings are in the menu itself
   wchar_t status[96];
   int learned = learnedBins();
   if (learned == 0) _snwprintf(status, 96, L"Pointer speed: learning, move one finger normally");
@@ -1470,35 +1471,16 @@ static void showTrayMenu(void) {
   wchar_t install[64];
   _snwprintf(install, 64, L"Install Win-Helper %hs", gPendingTag[0] == 'v' ? gPendingTag + 1 : gPendingTag);
 
-  // The main menu: things to switch now (not stored in settings.yaml), a section per
-  // device or app, only where it applies.
+  // The menu: the settings (what settings.yaml holds, in its order, every section always),
+  // then the rest. The devices' controls are in the audio icon's menu.
   addHeader(menu, title);
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  AppendMenuW(menu, MF_POPUP, (UINT_PTR)settings, L"Settings");
-  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  if (gBtdPresent) {  // only with the dongle plugged in
-    static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
-    int now = btdCurrentMode();  // asked from the dongle, -1 if it didn't answer
-    addHeader(menu, L"Sennheiser BTD 700");
-    addChoiceLabel(menu, L"Mode:");
-    for (int i = 0; i < 3; i++) addChoice(menu, ID_BTD_MODE + i, i == now, names[i]);
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  }
-  if (cmfMenu(menu)) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);  // while the earbuds are connected
-  AppendMenuW(menu, MF_STRING | (gUpdateBusy ? MF_GRAYED : 0), ID_UPDATE,
-              gPendingTag[0] ? install : gUpdateBusy ? L"Checking for updates..." : L"Check for updates");
-  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  AppendMenuW(menu, MF_STRING, ID_DEBUG, gDebugOn ? L"Finish debug mode (Esc, saves log to desktop)" : L"Start debug mode");
-  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  AppendMenuW(menu, MF_STRING, ID_QUIT, L"Quit");
-
-  // The Settings submenu: what settings.yaml holds, in its order.
   addHeader(settings, L"General");
   addToggle(settings, ID_STARTUP, gRunAtStartup, L"Run at startup");
   addToggle(settings, ID_ADMIN, gRunAsAdmin, L"Run as administrator");
   addToggle(settings, ID_AUTOUPDATE, gCheckUpdates, L"Check for updates on start");
   AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
-  {  // the Settings sections always show, so anything can be set before it's there
+  {  // every section always shows, so anything can be set before it's there
     addHeader(settings, L"Three-finger drag");
     addToggle(settings, ID_DRAG, gThreeFingerDrag, L"Enabled");
     if (gThreeFingerDrag) {
@@ -1545,12 +1527,19 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
-  AppendMenuW(settings, MF_STRING, ID_SETTINGS, L"Edit settings file");
+  AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit settings file");
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(menu, MF_STRING | (gUpdateBusy ? MF_GRAYED : 0), ID_UPDATE,
+              gPendingTag[0] ? install : gUpdateBusy ? L"Checking for updates..." : L"Check for updates");
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(menu, MF_STRING, ID_DEBUG, gDebugOn ? L"Finish debug mode (Esc, saves log to desktop)" : L"Start debug mode");
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(menu, MF_STRING, ID_QUIT, L"Quit");
 
   SetForegroundWindow(gWnd);
   int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, 0, gWnd, NULL);
   PostMessageW(gWnd, WM_NULL, 0, 0);
-  DestroyMenu(menu);  // (and the submenu with it)
+  DestroyMenu(menu);
   if (cmd == ID_RELEARN) { curveClear(); curveSave(); }
   if (cmd == ID_STARTUP) toggleSetting(&gRunAtStartup);
   if (cmd == ID_ADMIN) toggleSetting(&gRunAsAdmin);
@@ -1558,8 +1547,6 @@ static void showTrayMenu(void) {
     gCheckUpdates = !gCheckUpdates;
     settingsSetBool("checkForUpdatesOnStart", gCheckUpdates);
   }
-  if (cmd >= ID_BTD_MODE && cmd <= ID_BTD_MODE + 2) btdSetNow(cmd - ID_BTD_MODE);
-  if (cmd >= ID_CMF_FIRST && cmd <= ID_CMF_LAST) cmfMenuCommand(cmd);
   // Setting toggles: applied now and written to settings.yaml (only that value changes).
   if (cmd == ID_DRAG) {
     gThreeFingerDrag = !gThreeFingerDrag;  // the learned pointer speeds are kept either way
@@ -3286,6 +3273,11 @@ static bool gBtdGaming = true;                        // settings.yaml: sennheis
 static HANDLE gBtdWake;
 static volatile LONG gBtdWanted = -1;                 // the mode to set (-1: nothing to do, -2: keep the mode)
 static bool gBtdGameSet;                              // gaming mode was set here for a game
+static volatile LONG gBtdKnownMode = -1;              // the dongle's mode as last read or set (audio icon tooltip)
+
+static void btdKnow(int mode) {
+  if (InterlockedExchange(&gBtdKnownMode, mode) != mode && gWnd) PostMessageW(gWnd, WM_AUDIO_CHANGED, 0, 0);
+}
 static volatile LONG gBtdFull;                        // also the connection type (the dongle just appeared)
 static bool gBtdPresent;
 
@@ -3367,7 +3359,9 @@ static int btdCurrentMode(void) {
   BYTE resp[64] = { 0 };
   int mode = btdCommandWait(h, outLen, inLen, 0x01 /* get audio mode */, NULL, 0, resp, 300) && resp[3] >= 2 ? resp[4] : -1;
   CloseHandle(h);
-  return mode >= 0 && mode <= 2 ? mode : -1;
+  mode = mode >= 0 && mode <= 2 ? mode : -1;
+  if (mode >= 0) btdKnow(mode);
+  return mode;
 }
 
 static DWORD WINAPI btdThread(void *arg) {
@@ -3385,6 +3379,7 @@ static DWORD WINAPI btdThread(void *arg) {
     if (btdCommand(h, outLen, inLen, 0x01 /* get audio mode */, NULL, 0, resp) && resp[3] >= 2) {
       curMode = resp[4];
       transport = resp[5];
+      if (curMode >= 0 && curMode <= 2) btdKnow(curMode);
     }
     int wantTransport = transport;  // the connection type stays as the dongle has it
     if (wantTransport < BTD_CONNECTION_CLASSIC || wantTransport > BTD_CONNECTION_LE) wantTransport = BTD_CONNECTION_CLASSIC;
@@ -3394,6 +3389,7 @@ static DWORD WINAPI btdThread(void *arg) {
     } else {
       BYTE args[2] = { (BYTE)mode, (BYTE)wantTransport };
       bool ok = btdCommand(h, outLen, inLen, 0x02 /* set audio mode */, args, 2, NULL);
+      if (ok) btdKnow(mode);
       LOG("BTD 700: %s, %s connection%s\n", kBtdModes[mode], wantTransport == BTD_CONNECTION_LE ? "LE Audio" : "classic",
           ok ? "" : " (no answer)");
     }
@@ -3446,7 +3442,11 @@ static void btdDevicesChanged(void) {
     LOG("BTD 700: plugged in\n");
     btdApply(true);
   }
-  gBtdPresent = now;
+  if (now != gBtdPresent) {
+    gBtdPresent = now;
+    if (!now) InterlockedExchange(&gBtdKnownMode, -1);
+    audioTrayUpdate();
+  }
 }
 
 // At startup and after loading settings.
@@ -3459,6 +3459,7 @@ static void btdUpdate(void) {
   }
   gBtdPresent = btdPresent();
   if (gBtdPresent) btdApply(true);
+  audioTrayUpdate();
 }
 
 // ---------------------------------------------------------------- Plex Media Server library scans
@@ -5614,17 +5615,84 @@ static void cmfBatteryText(const CmfState *s, wchar_t *out, size_t n) {
   else _snwprintf(out, n, L"%ls \x00B7 %ls \x00B7 %ls", part[0], part[1], part[2]);
 }
 
+// ---- the audio icon: a second tray icon, shown while Nothing/CMF earphones are connected
+// or the Sennheiser BTD 700 is plugged in, with their controls in its menu
+
+static NOTIFYICONDATAW gAudioNid;
+static bool gAudioShown;
+static HICON gAudioIcon;
+
+static HICON makeAudioIcon(void) {  // headphones, white or black to suit the taskbar
+  int size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem());
+  HICON icon = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(lightTaskbar() ? 5 : 4), IMAGE_ICON, size, size,
+                                 LR_DEFAULTCOLOR);
+  return icon ? icon : LoadIconW(NULL, IDI_APPLICATION);
+}
+
+static void audioTrayUpdate(void) {
+  if (!gWnd) return;
+  CmfState s = cmfState();
+  bool want = s.connected || gBtdPresent;
+  if (!want) {
+    if (gAudioShown) Shell_NotifyIconW(NIM_DELETE, &gAudioNid);
+    gAudioShown = false;
+    return;
+  }
+  if (!gAudioIcon) gAudioIcon = makeAudioIcon();
+  gAudioNid.cbSize = sizeof gAudioNid;
+  gAudioNid.hWnd = gWnd;
+  gAudioNid.uID = 2;
+  gAudioNid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  gAudioNid.uCallbackMessage = WM_AUDIO_TRAY;
+  gAudioNid.hIcon = gAudioIcon;
+  wchar_t tip[128] = L"";
+  if (s.connected) {
+    wchar_t battery[96];
+    cmfBatteryText(&s, battery, 96);
+    _snwprintf(tip, 128, L"%ls: %ls", s.name, battery);
+  }
+  if (gBtdPresent) {
+    static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
+    LONG mode = gBtdKnownMode;
+    size_t n = wcslen(tip);
+    _snwprintf(tip + n, 128 - n, L"%lsSennheiser BTD 700%ls%ls", n ? L"\n" : L"", mode >= 0 ? L": " : L"",
+               mode >= 0 ? names[mode] : L"");
+  }
+  tip[127] = 0;
+  wcscpy(gAudioNid.szTip, tip);
+  if (gAudioShown) Shell_NotifyIconW(NIM_MODIFY, &gAudioNid);
+  else gAudioShown = Shell_NotifyIconW(NIM_ADD, &gAudioNid) != 0;
+}
+
+static void audioTrayRefreshIcon(void) {  // the taskbar's theme changed
+  HICON old = gAudioIcon;
+  gAudioIcon = makeAudioIcon();
+  if (gAudioShown) {
+    gAudioNid.hIcon = gAudioIcon;
+    Shell_NotifyIconW(NIM_MODIFY, &gAudioNid);
+  }
+  if (old) DestroyIcon(old);
+}
+
+static void audioNotify(const wchar_t *title, const wchar_t *text) {  // from the audio icon if shown
+  if (!gAudioShown) { trayNotify(title, text); return; }
+  gAudioNid.uFlags |= NIF_INFO;
+  wcsncpy(gAudioNid.szInfoTitle, title, 63);
+  wcsncpy(gAudioNid.szInfo, text, 255);
+  gAudioNid.dwInfoFlags = NIIF_INFO;
+  Shell_NotifyIconW(NIM_MODIFY, &gAudioNid);
+  gAudioNid.uFlags &= ~NIF_INFO;
+}
+
+static void audioTrayRemove(void) {
+  if (gAudioShown) Shell_NotifyIconW(NIM_DELETE, &gAudioNid);
+  gAudioShown = false;
+}
+
 // The buds reported something (WM_CMF_CHANGED): tooltip, low battery warning, low lag.
 static void cmfChanged(void) {
   CmfState s = cmfState();
-  if (s.connected) {
-    wchar_t text[96];
-    cmfBatteryText(&s, text, 96);
-    _snwprintf(gNid.szTip, 128, L"Win-Helper\n%ls: %ls", s.name, text);
-  } else {
-    wcscpy(gNid.szTip, L"Win-Helper");
-  }
-  if (gNid.hWnd) Shell_NotifyIconW(NIM_MODIFY, &gNid);
+  audioTrayUpdate();
   const int levels[3] = { s.left, s.right, s.single };
   const bool charging[3] = { s.leftCharging, s.rightCharging, s.singleCharging };
   static const wchar_t *const sides[3] = { L"The left earbud", L"The right earbud", L"The battery" };
@@ -5637,7 +5705,7 @@ static void cmfChanged(void) {
       _snwprintf(msg, 128, L"%ls is at %d%%.", sides[i], levels[i]);
       wchar_t title[96];
       _snwprintf(title, 96, L"%ls: battery low", s.name);
-      trayNotify(title, msg);
+      audioNotify(title, msg);
       LOG("CMF Buds: %ls at %d%%: warned\n", sides[i], levels[i]);
     }
   }
@@ -6010,30 +6078,44 @@ static void cmfUpdate(void) {  // at startup
 
 static void cmfDevicesChanged(void) { if (gCmfWake) SetEvent(gCmfWake); }
 
-// The tray menu's section (main thread).
-static bool cmfMenu(HMENU menu) {
+// The audio icon's menu (main thread): a section per device that's there.
+static void showAudioMenu(void) {
+  POINT p;
+  GetCursorPos(&p);
+  HMENU menu = CreatePopupMenu();
   CmfState s = cmfState();
-  if (!s.connected) return false;
-  wchar_t battery[96];
-  cmfBatteryText(&s, battery, 96);
-  addHeader(menu, L"Nothing/CMF earphones");
-  wchar_t name[72];
-  _snwprintf(name, 72, L"    %ls", s.name);  // indented under the header, like the battery line
-  addHeader(menu, name);
-  wchar_t line[110];
-  _snwprintf(line, 110, L"    %ls", battery);
-  addHeader(menu, line);
-  // Only what the device has reported (so supports).
-  if (s.anc >= 0) addToggle(menu, ID_CMF_ANC, s.anc == CMF_ANC_ON, L"Noise cancellation");  // off: noise control off
-  if (s.lag >= 0) addToggle(menu, ID_CMF_LAG, s.lag == 1, L"Low lag mode");
-  return true;
-}
-
-static void cmfMenuCommand(int cmd) {
-  CmfState s = cmfState();
-  if (!s.connected) return;
-  if (cmd == ID_CMF_ANC) cmfSetAnc(s.anc == CMF_ANC_ON ? CMF_ANC_OFF : CMF_ANC_ON);  // (transparency: on)
-  if (cmd == ID_CMF_LAG) cmfToggleLag();
+  if (s.connected) {
+    wchar_t battery[96], line[110], name[72];
+    cmfBatteryText(&s, battery, 96);
+    addHeader(menu, L"Nothing/CMF earphones");
+    _snwprintf(name, 72, L"    %ls", s.name);
+    addHeader(menu, name);
+    _snwprintf(line, 110, L"    %ls", battery);
+    addHeader(menu, line);
+    // Only what the device has reported (so supports).
+    if (s.anc >= 0) addToggle(menu, ID_CMF_ANC, s.anc == CMF_ANC_ON, L"Noise cancellation");  // off: noise control off
+    if (s.lag >= 0) addToggle(menu, ID_CMF_LAG, s.lag == 1, L"Low lag mode");
+  }
+  if (gBtdPresent) {
+    static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
+    int now = btdCurrentMode();  // asked from the dongle, -1 if it didn't answer
+    if (s.connected) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    addHeader(menu, L"Sennheiser BTD 700");
+    addChoiceLabel(menu, L"Mode:");
+    for (int i = 0; i < 3; i++) addChoice(menu, ID_BTD_MODE + i, i == now, names[i]);
+  }
+  if (!s.connected && !gBtdPresent) { DestroyMenu(menu); return; }
+  SetForegroundWindow(gWnd);
+  int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, 0, gWnd, NULL);
+  PostMessageW(gWnd, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+  s = cmfState();
+  if (s.connected && cmd == ID_CMF_ANC) cmfSetAnc(s.anc == CMF_ANC_ON ? CMF_ANC_OFF : CMF_ANC_ON);  // (transparency: on)
+  if (s.connected && cmd == ID_CMF_LAG) cmfToggleLag();
+  if (cmd >= ID_BTD_MODE && cmd <= ID_BTD_MODE + 2) {
+    btdSetNow(cmd - ID_BTD_MODE);
+    btdKnow(cmd - ID_BTD_MODE);
+  }
 }
 // ---------------------------------------------------------------- window plumbing
 
@@ -6049,7 +6131,12 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_GHELPER_UP) { gHelperCatchUp(); return 0; }
       if (wp == TIMER_APPBAR) { KillTimer(w, TIMER_APPBAR); videoUpdate(); return 0; }
       if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); btdDevicesChanged(); return 0; }
-      if (wp == TIMER_BTD_WAKE) { KillTimer(w, TIMER_BTD_WAKE); if ((gBtdPresent = btdPresent())) btdApply(true); return 0; }
+      if (wp == TIMER_BTD_WAKE) {
+        KillTimer(w, TIMER_BTD_WAKE);
+        if ((gBtdPresent = btdPresent())) btdApply(true);
+        audioTrayUpdate();
+        return 0;
+      }
       if (wp == TIMER_BACKLIGHT) { KillTimer(w, TIMER_BACKLIGHT); if (gBacklightOff) backlightSet(0); return 0; }
       if (wp == TIMER_STEAM_WINDOWS) { KillTimer(w, TIMER_STEAM_WINDOWS); steamRecheck(); return 0; }
       if (wp == TIMER_UPDATE_CHECK) { KillTimer(w, TIMER_UPDATE_CHECK); if (gCheckUpdates) updateCheck(true); return 0; }
@@ -6092,12 +6179,18 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CANCEL_DRAG:
       if (gReleasePending) { LOG("cursor moved during grace period\n"); endDrag(); }
       return 0;
+    case WM_AUDIO_TRAY:
+      if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) showAudioMenu();
+      return 0;
+    case WM_AUDIO_CHANGED:
+      audioTrayUpdate();
+      return 0;
     case WM_TRAY:
       if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) showTrayMenu();
       if (lp == NIN_BALLOONUSERCLICK && gPendingTag[0]) updateInstallPending();  // "an update is available" clicked
       return 0;
     case WM_SETTINGCHANGE:
-      if (lp && wcscmp((LPCWSTR)lp, L"ImmersiveColorSet") == 0) trayRefreshIcon();
+      if (lp && wcscmp((LPCWSTR)lp, L"ImmersiveColorSet") == 0) { trayRefreshIcon(); audioTrayRefreshIcon(); }
       checkSettings();
       break;
     case WM_DESTROY:
@@ -6106,6 +6199,8 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     default:
       if (msg == gTaskbarCreated && gTaskbarCreated) {  // Explorer restarted
         trayAdd();
+        gAudioShown = false;  // added again, if it applies
+        audioTrayUpdate();
         gAppBar = false;  // its app bars are gone too
         videoUpdate();
         return 0;
@@ -6191,6 +6286,7 @@ static int run(void) {
 
   // When running elevated, let the (non-elevated) taskbar reach us.
   ChangeWindowMessageFilterEx(gWnd, WM_TRAY, MSGFLT_ALLOW, NULL);
+  ChangeWindowMessageFilterEx(gWnd, WM_AUDIO_TRAY, MSGFLT_ALLOW, NULL);
   ChangeWindowMessageFilterEx(gWnd, WM_APPBAR_NOTIFY, MSGFLT_ALLOW, NULL);  // from Explorer, which isn't elevated
   ChangeWindowMessageFilterEx(gWnd, gTaskbarCreated, MSGFLT_ALLOW, NULL);
   ChangeWindowMessageFilterEx(gWnd, WM_COMMAND, MSGFLT_ALLOW, NULL);
