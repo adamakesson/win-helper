@@ -20,16 +20,18 @@ Small Windows background app with a set of tweaks for a Windows laptop:
   (see [Key remaps](#key-remaps)).
 - **Ctrl+click and Alt+click** give a plain right-click, and a three-finger drag started
   with Ctrl or Alt held is a right-button drag.
-- **Plex**: a dark title bar for the Plex app, Bluetooth audio that stays in sync after
+- **Plex**: a custom icon and a dark title bar for the Plex app, Bluetooth audio that stays in sync after
   pausing, and library scans as soon as files are added
   (see [Plex](#plex)).
-- **App icons**: replace any app's icon with your own (see [App icons](#app-icons)).
 - **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
   (see [Keyboard backlight](#keyboard-backlight)).
-- **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on
-  (on the power brick) and games run in turbo (see [G-Helper](#g-helper)).
+- **G-Helper**: on ASUS laptops with G-Helper, its modes from the tray menu, and opening
+  Steam turns the GPU on (on the power brick) and games run in turbo (see [G-Helper](#g-helper)).
 - **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
   mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
+- **CMF Buds 2**: battery levels, noise control, spatial audio, Ultra Bass and low lag mode
+  from the tray menu, low lag mode during Steam games, and a low battery warning
+  (see [CMF Buds 2](#cmf-buds-2)).
 
 ## Three-finger drag
 
@@ -117,30 +119,20 @@ Holding the **physical Ctrl key** or **Alt** while clicking gives apps a plain r
 (Win+click stays Ctrl+click). A three-finger drag started with
 Ctrl or Alt held is a right-button drag. This is always on.
 
-## App icons
+## Plex
 
-Put an icon named after an app's program file in Win-Helper's icons folder and it replaces that
-app's icon: `Plex.ico` or `Plex.png` replaces the icon of `Plex.exe`. The folder is
-`%APPDATA%\Win-Helper\icons`, or any folder you set as `appIconsFolder` in the
-[settings file](#settings).
+### Custom icon
 
-- The new icon shows in the app's **windows** (title bar, taskbar button, Alt+Tab) and its
-  **shortcuts** (Start menu, taskbar pins, desktop).
-- Program file names are shown in Task Manager → Details. Upper or lower case doesn't
-  matter.
-- Adding, changing or removing an icon applies at once. Removing one gives the app its own
-  icon back, in its shortcuts too: Win-Helper remembers their original icons
-  (`shortcut-icons.txt`), and puts them back when uninstalled.
-- When an app update puts its original shortcut back, Win-Helper changes it again. When an
-  app sets its own icon again while running, its window gets the new icon back the next
-  time you switch to it.
-- Apps started through `Update.exe` (Discord, for example) are recognized by the app they
-  start.
+Win-Helper has a Plex icon built in, which replaces Plex's own icon in the app's
+**windows** (title bar, taskbar button, Alt+Tab) and its **shortcuts** (Start menu,
+taskbar pins, desktop) (`plexAppIcon`, on by default).
+
+- Turning it off gives Plex its own icon back, in its shortcuts too: Win-Helper remembers
+  their original icons (`shortcut-icons.txt`), and puts them back when uninstalled. If the
+  original icon file is gone, the shortcut gets the app's own icon.
+- When a Plex update puts its original shortcut back, Win-Helper changes it again.
 - Windows caches taskbar pin icons, so a pinned app can take a sign-out (or restarting
   Explorer) to show its new icon.
-- Microsoft Store apps can't be changed this way.
-
-## Plex
 
 ### Dark title bar
 
@@ -187,8 +179,13 @@ notice (`plexScanOnFileChanges`, on by default).
 
 ## G-Helper
 
-On ASUS laptops with [G-Helper](https://github.com/seerge/g-helper) running, Steam changes
-G-Helper's modes:
+On ASUS laptops with [G-Helper](https://github.com/seerge/g-helper) running, the tray menu's
+**G-Helper** section switches its performance **Mode** (Silent, Balanced, Turbo, and your
+custom modes) and **Enable GPU** (Standard when checked, Eco when not; a GPU in Optimized
+or Ultimate mode is shown, but those have no hotkey to switch with). The menu shows the
+modes G-Helper has saved, about 2 seconds after a change.
+
+Steam also changes G-Helper's modes:
 
 - **GPU:** while the laptop runs on its power brick, opening a Steam window (library,
   store, Big Picture) turns the GPU on (G-Helper's Standard mode) if it's in Eco, so it's
@@ -198,13 +195,14 @@ G-Helper's modes:
   game that waits until the game has ended. On battery or USB-C power (which usually
   can't keep up with the GPU, on ASUS laptops that report the charger type) the GPU stays
   in Eco. A GPU in Optimized or Ultimate mode is left alone, and so is a GPU you switched
-  yourself meanwhile.
+  yourself meanwhile. `steamEnablesGHelperGpu: false` turns this off.
 - **Performance mode:** a running Steam game gets **turbo**, or the mode it has in
   `steamGameModes`. When it ends, the mode you had before comes back.
-- **Per-game modes are learned:** switch G-Helper to another mode while a game is running,
+- **Per-game modes are learned:** switch to another mode (in G-Helper or the tray menu) while a game is running,
   and that mode is remembered for the game (in `steamGameModes`) and used from then on.
 
 ```yaml
+steamEnablesGHelperGpu: true
 steamChangesGHelperModes: true
 steamGameModes:
   "Total War: SHOGUN 2": balanced
@@ -215,7 +213,7 @@ steamGameModes:
   `custom2`. Delete a line to make that game use turbo again. [Debug mode](#debug-mode) logs
   each game's name and ID when it starts. (Version 1.33's `balancedModeGames` is converted
   to `balanced` entries here.)
-- `steamChangesGHelperModes: false` turns all of this off. Without G-Helper running, it
+- `steamChangesGHelperModes: false` turns the performance modes for games off. Without G-Helper running, it
   does nothing. When G-Helper starts (or restarts) while Steam is open or a game is running,
   Win-Helper catches up: GPU on, and the game's mode.
 - How it works: Win-Helper presses G-Helper's own hotkeys (Ctrl+Shift+Alt+F14…F20, or
@@ -279,7 +277,7 @@ btd700Connection: keep
   `false` to keep the default mode.
 - `btd700Connection`: `keep` (the dongle decides), `classic` (classic Bluetooth, aptX
   codecs) or `leAudio` (Bluetooth LE Audio, LC3; often lower latency).
-- While the dongle is plugged in, the tray menu has a **BTD 700 mode** section to choose
+- While the dongle is plugged in, the tray menu has a **BTD 700** section to choose
   the default mode and turn gaming mode for Steam games on or off (it changes the
   settings file).
 - If you change the mode with the dongle's button, Win-Helper leaves it until the next
@@ -287,6 +285,29 @@ btd700Connection: keep
 - Win-Helper talks to the dongle the way Sennheiser's Dongle Control app does. The
   protocol details come from [btd700ctl](https://github.com/sobalap/btd700ctl) by sobalap,
   a Linux driver for the dongle; Win-Helper's code is its own.
+
+## CMF Buds 2
+
+While CMF Buds are connected to the laptop, the tray menu has a section for them:
+
+- **Battery:** left, right and case, with "(charging)" where they charge. The case only
+  reports its level now and then (while a bud is in it, or just after opening it). The
+  levels are also in the tray icon's tooltip.
+- **Noise control:** Noise cancellation, Transparency or Off.
+- **Spatial audio**, **Ultra Bass** (at the level last set) and **Low lag mode**, on or off.
+- **Low lag mode during Steam games** (`cmfBudsLowLagForSteamGames`, on by default): low
+  lag mode turns on when a Steam game starts and off again when it ends. If you turn it
+  off during a game, it stays off until the game ends.
+- **Low battery warning** (`cmfBudsLowBatteryWarning`, `10` by default, `0` for off): a
+  notification when the left or right earbud drops to that percentage, once until it has
+  been charged above it again.
+
+The menu always shows what the earbuds report, including changes made on the earbuds or in
+the Nothing X app; the earbuds remember their own settings. Win-Helper talks to them over
+their Bluetooth control channel, the one the Nothing X app uses. The protocol details come
+from the open-source projects [ear-tray](https://github.com/Vadim-Karpenko/ear-tray) and
+[cmfpc](https://github.com/jainharshall/cmf); Win-Helper's code is its own. Another app that
+keeps the same channel open (such as Attune) can keep Win-Helper from connecting.
 
 ## Setup
 
@@ -313,8 +334,8 @@ value in the file. The menu has a section per feature, in the same order as the 
 sections that don't apply to the PC are left out (three-finger drag without a Precision
 Touchpad, keyboard backlight on laptops that aren't ASUS, Plex when neither the Plex app
 nor Plex Media Server is installed, G-Helper when it isn't installed, BTD 700 without the
-dongle). For three-finger drag and key remaps, the section's first item is the feature's
-own toggle.
+dongle, CMF Buds 2 while they aren't connected). Three-finger drag and key remaps each have
+an **Enabled** item; while it's off, the rest of their section is hidden.
 
 ```yaml
 runAtStartup: true
@@ -329,15 +350,18 @@ keyRemaps:
   # ... the other key remaps
 keyboardBacklightOffOnFullscreenVideoPlayback: true
 keyboardBacklightOffForGamepadGames: true
+plexAppIcon: true
 plexTitleBarColor: "#1C1C1C"
 plexKeepAudioOpenWhilePaused: true
 plexScanOnFileChanges: true
+steamEnablesGHelperGpu: true
 steamChangesGHelperModes: true
 steamGameModes: {}
 btd700DefaultMode: highQuality
 btd700GamingModeForSteamGames: true
 btd700Connection: keep
-appIconsFolder: ""
+cmfBudsLowLagForSteamGames: true
+cmfBudsLowBatteryWarning: 10
 ```
 
 The file is divided into a section per feature, with a comment above every setting
@@ -357,15 +381,18 @@ your values (comments you added yourself are replaced too).
 | `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
 | `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
 | `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
+| `plexAppIcon` | Win-Helper's Plex icon for the Plex app, see [Custom icon](#custom-icon). `true` by default |
 | `plexTitleBarColor` | Title bar color for the Plex app, see [Plex](#plex). `"#1C1C1C"` by default, `""` for none |
 | `plexKeepAudioOpenWhilePaused` | Keep Plex's audio stream open while paused, so Bluetooth audio stays in sync, see [Bluetooth audio sync](#bluetooth-audio-sync). `true` by default |
 | `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
-| `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (on the power brick) and games get turbo, see [G-Helper](#g-helper). `true` by default |
+| `steamEnablesGHelperGpu` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |
+| `steamChangesGHelperModes` | While G-Helper is running, Steam games get turbo (or their mode in `steamGameModes`), see [G-Helper](#g-helper). `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
 | `btd700DefaultMode` | Sennheiser BTD 700 dongle mode outside Steam games: `highQuality` (default), `gaming` or `broadcast`, see [Sennheiser BTD 700](#sennheiser-btd-700) |
 | `btd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
 | `btd700Connection` | BTD 700 connection type: `keep` (default), `classic` or `leAudio` |
-| `appIconsFolder` | Folder with replacement app icons, see [App icons](#app-icons). `""` (the default) means `%APPDATA%\Win-Helper\icons`. Environment variables like `%USERPROFILE%` work |
+| `cmfBudsLowLagForSteamGames` | CMF Buds' low lag mode during Steam games, see [CMF Buds 2](#cmf-buds-2). `true` by default |
+| `cmfBudsLowBatteryWarning` | Notify when an earbud drops to this percentage. `10` by default, `0` for off |
 
 ## Debug mode
 
@@ -399,8 +426,8 @@ release as release notes. Installed copies pick it up with **Check for updates**
 confirmation and a UAC prompt, Win-Helper closes and removes everything it added: the program
 in `C:\Program Files\Win-Helper`, the `Win-Helper` scheduled task, the startup entry, the Start
 menu shortcut, and everything in `%APPDATA%\Win-Helper` (your settings, the learned pointer
-speed and the icons folder). Shortcuts whose icons it changed get their original icons
-back.
+speed and the shortcuts' original icons). Shortcuts whose icons it changed get their original
+icons back.
 
 (Running `"C:\Program Files\Win-Helper\win-helper.exe" --uninstall` does the same. Copies
 installed before 1.18 show up in Installed apps once they've updated to 1.18.)

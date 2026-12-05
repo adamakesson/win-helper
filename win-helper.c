@@ -77,6 +77,7 @@
 #include <hidsdi.h>
 #include <setupapi.h>
 #include <dbt.h>
+#include <bluetoothapis.h>
 #include <winstring.h>
 #include <propsys.h>
 #include <dwmapi.h>
@@ -131,7 +132,6 @@ static volatile bool gWinAsCtrl = true;   // settings.yaml: windowsKeysAsCtrl
 #define WM_CANCEL_DRAG (WM_APP + 2)
 #define TIMER_SAVE 3
 #define TIMER_SETTINGS 4
-#define TIMER_ICONS 6
 #define TIMER_STEAM_ECO 7
 #define TIMER_STEAM_WINDOWS 8
 #define TIMER_BACKLIGHT 9
@@ -162,12 +162,26 @@ static volatile bool gWinAsCtrl = true;   // settings.yaml: windowsKeysAsCtrl
 #define ID_PLEXSCAN 126
 #define ID_STEAM 127
 #define ID_BTDGAMING 128
+#define ID_PLEXICON 129
+#define ID_STEAM_GPU 130
+#define ID_GH_FIRST 140
+#define ID_GH_MODE 140   // 140-144: G-Helper's performance modes
+#define ID_GH_GPU 145
+#define ID_GH_LAST 145
+#define ID_CMF_FIRST 150
+#define ID_CMF_ANC 150   // 150-152: noise control
+#define ID_CMF_SPATIAL 153
+#define ID_CMF_BASS 154
+#define ID_CMF_LAG 155
+#define ID_CMF_GAMELAG 156
+#define ID_CMF_LAST 156
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Win-Helper"
 #define WM_UPDATE_RESULT (WM_APP + 5)
 #define WM_DEBUG_ESCAPE (WM_APP + 6)
 #define WM_APPBAR_NOTIFY (WM_APP + 8)  // Explorer: a fullscreen app opened or closed
 #define WM_VIDEO_PLAYING (WM_APP + 9)  // from the media session thread: wParam playing, lParam the window
 #define WM_SEND_COMBO (WM_APP + 7)
+#define WM_CMF_CHANGED (WM_APP + 11)  // from the CMF Buds thread: their state changed
 #define WM_WATCH_UPDATE (WM_APP + 10)  // update the window notifications (not from inside one of them)  // to the remap thread: wParam key, lParam KM_* modifiers
 #define UPDATE_API L"https://api.github.com/repos/adamakesson/win-helper/releases/latest"
 
@@ -1420,14 +1434,22 @@ static void btdSetDefaultMode(int mode);
 static int gBtdDefaultMode;  // (defined with the BTD 700 code)
 static bool gBtdPresent;
 // Settings toggled from the tray menu (defined with their features further down).
-static bool gSteamModes, gVideoBacklight, gGamepadBacklight, gBtdGaming, gPlexAudio;
-static volatile bool gPlexScan;
+static bool gSteamModes, gSteamGpu, gVideoBacklight, gGamepadBacklight, gBtdGaming, gPlexAudio;
+static volatile bool gPlexScan, gPlexIcon;
+static bool gCmfGameLag;
+static int gCmfWarnAt;
 static void steamUpdate(void);
 static void videoUpdate(void);
 static void gamepadUpdate(void);
 static void plexUpdate(void);
 static void mpvUpdate(void);
+static void iconsUpdate(void);
 static void btdApply(bool full);
+static void gHelperMenu(HMENU menu);        // the G-Helper section's mode and GPU items
+static void gHelperMenuCommand(int cmd);
+static void cmfMenu(HMENU menu);            // the CMF Buds section, while they're connected
+static void cmfMenuCommand(int cmd);
+static void cmfGameUpdate(void);
 
 // Which tray menu sections apply to this PC.
 static bool asusLaptop(void) {  // the ASUS ACPI driver (keyboard backlight)
@@ -1460,8 +1482,20 @@ static bool plexInstalled(void) {  // the Plex app (or Plex HTPC) or Plex Media 
   return true;
 }
 
+// Menu items: a header (dimmed text), an on/off item, and a choice (with a dot when chosen).
+static void addHeader(HMENU menu, const wchar_t *text) { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text); }
+
 static void addToggle(HMENU menu, UINT id, bool on, const wchar_t *text) {
   AppendMenuW(menu, MF_STRING | (on ? MF_CHECKED : 0), id, text);
+}
+
+static void addChoice(HMENU menu, UINT id, bool chosen, const wchar_t *text) {
+  AppendMenuW(menu, MF_STRING | (chosen ? MF_CHECKED : 0), id, text);
+  MENUITEMINFOW mi = { 0 };
+  mi.cbSize = sizeof mi;
+  mi.fMask = MIIM_FTYPE;
+  mi.fType = MFT_STRING | MFT_RADIOCHECK;
+  SetMenuItemInfoW(menu, id, FALSE, &mi);
 }
 
 static void showTrayMenu(void) {
@@ -1477,51 +1511,56 @@ static void showTrayMenu(void) {
   wchar_t install[64];
   _snwprintf(install, 64, L"Install Win-Helper %hs", gPendingTag[0] == 'v' ? gPendingTag + 1 : gPendingTag);
 
-  AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title);       // name & version
+  addHeader(menu, title);
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  AppendMenuW(menu, MF_STRING | (gRunAtStartup ? MF_CHECKED : 0), ID_STARTUP, L"Run at startup");
-  AppendMenuW(menu, MF_STRING | (gRunAsAdmin ? MF_CHECKED : 0), ID_ADMIN, L"Run as administrator");
-  AppendMenuW(menu, MF_STRING | (gCheckUpdates ? MF_CHECKED : 0), ID_AUTOUPDATE, L"Check for updates on start");
+  addToggle(menu, ID_STARTUP, gRunAtStartup, L"Run at startup");
+  addToggle(menu, ID_ADMIN, gRunAsAdmin, L"Run as administrator");
+  addToggle(menu, ID_AUTOUPDATE, gCheckUpdates, L"Check for updates on start");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  // The sections follow settings.yaml's order. A section's header is its toggle where the
-  // section is one feature (its other items show only while it's on).
+  // A section per feature, in settings.yaml's order; sections that don't apply to this PC
+  // are left out.
   if (precisionTouchpadPresent()) {
-    addToggle(menu, ID_DRAG, gThreeFingerDrag, L"Three-finger drag");
+    addHeader(menu, L"Three-finger drag");
+    addToggle(menu, ID_DRAG, gThreeFingerDrag, L"Enabled");
     if (gThreeFingerDrag) {
-      AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status);  // pointer speed
+      addHeader(menu, status);  // pointer speed
       AppendMenuW(menu, MF_STRING, ID_RELEARN, L"Relearn pointer speed");
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   }
-  addToggle(menu, ID_REMAPS, gKeyRemapsOn, L"Key remaps");
+  addHeader(menu, L"Key remaps");
+  addToggle(menu, ID_REMAPS, gKeyRemapsOn, L"Enabled");
   if (gKeyRemapsOn) addToggle(menu, ID_WINCTRL, gWinAsCtrl, L"Windows keys as Ctrl");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   if (asusLaptop()) {
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Keyboard backlight");
+    addHeader(menu, L"Keyboard backlight");
     addToggle(menu, ID_VIDEO, gVideoBacklight, L"Off during fullscreen videos");
     addToggle(menu, ID_GAMEPAD, gGamepadBacklight, L"Off during gamepad games");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   }
   if (plexInstalled()) {
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Plex");
+    addHeader(menu, L"Plex");
+    addToggle(menu, ID_PLEXICON, gPlexIcon, L"Custom icon");
     addToggle(menu, ID_PLEXAUDIO, gPlexAudio, L"Keep audio open while paused");
     addToggle(menu, ID_PLEXSCAN, gPlexScan, L"Scan libraries on file changes");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   }
   if (gHelperInstalled()) {
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"G-Helper");
+    addHeader(menu, L"G-Helper");
+    gHelperMenu(menu);  // Mode and Enable GPU, while G-Helper runs
+    addToggle(menu, ID_STEAM_GPU, gSteamGpu, L"Enable GPU while Steam is open");
     addToggle(menu, ID_STEAM, gSteamModes, L"Change modes for Steam games");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   }
   if (gBtdPresent) {  // only with the dongle plugged in
     static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"BTD 700 mode");
-    for (int i = 0; i < 3; i++)
-      AppendMenuW(menu, MF_STRING, ID_BTD_MODE + i, names[i]);
-    CheckMenuRadioItem(menu, ID_BTD_MODE, ID_BTD_MODE + 2, ID_BTD_MODE + gBtdDefaultMode, MF_BYCOMMAND);
+    addHeader(menu, L"BTD 700");
+    addHeader(menu, L"Mode");
+    for (int i = 0; i < 3; i++) addChoice(menu, ID_BTD_MODE + i, i == gBtdDefaultMode, names[i]);
     addToggle(menu, ID_BTDGAMING, gBtdGaming, L"Gaming mode for Steam games");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   }
+  cmfMenu(menu);  // ends with a separator when it shows
   AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit settings");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, MF_STRING | (gUpdateBusy ? MF_GRAYED : 0), ID_UPDATE,
@@ -1542,6 +1581,8 @@ static void showTrayMenu(void) {
     settingsSetBool("checkForUpdatesOnStart", gCheckUpdates);
   }
   if (cmd >= ID_BTD_MODE && cmd <= ID_BTD_MODE + 2) btdSetDefaultMode(cmd - ID_BTD_MODE);
+  if (cmd >= ID_GH_FIRST && cmd <= ID_GH_LAST) gHelperMenuCommand(cmd);
+  if (cmd >= ID_CMF_FIRST && cmd <= ID_CMF_LAST) cmfMenuCommand(cmd);
   // Setting toggles: applied now and written to settings.yaml (only that value changes).
   if (cmd == ID_DRAG) {
     gThreeFingerDrag = !gThreeFingerDrag;  // the learned pointer speeds are kept either way
@@ -1560,10 +1601,17 @@ static void showTrayMenu(void) {
     settingsSetBool("keyboardBacklightOffForGamepadGames", gGamepadBacklight);
     gamepadUpdate();
   }
+  if (cmd == ID_PLEXICON) { gPlexIcon = !gPlexIcon; settingsSetBool("plexAppIcon", gPlexIcon); iconsUpdate(); }
   if (cmd == ID_PLEXAUDIO) { gPlexAudio = !gPlexAudio; settingsSetBool("plexKeepAudioOpenWhilePaused", gPlexAudio); mpvUpdate(); }
   if (cmd == ID_PLEXSCAN) { gPlexScan = !gPlexScan; settingsSetBool("plexScanOnFileChanges", gPlexScan); plexUpdate(); }
+  if (cmd == ID_STEAM_GPU) { gSteamGpu = !gSteamGpu; settingsSetBool("steamEnablesGHelperGpu", gSteamGpu); steamUpdate(); }
   if (cmd == ID_STEAM) { gSteamModes = !gSteamModes; settingsSetBool("steamChangesGHelperModes", gSteamModes); steamUpdate(); }
   if (cmd == ID_BTDGAMING) { gBtdGaming = !gBtdGaming; settingsSetBool("btd700GamingModeForSteamGames", gBtdGaming); btdApply(false); }
+  if (cmd == ID_CMF_GAMELAG) {
+    gCmfGameLag = !gCmfGameLag;
+    settingsSetBool("cmfBudsLowLagForSteamGames", gCmfGameLag);
+    cmfGameUpdate();
+  }
   if (cmd == ID_SETTINGS) settingsEdit();
   if (cmd == ID_UPDATE) { if (gPendingTag[0]) updateInstallPending(); else updateCheck(false); }
   if (cmd == ID_DEBUG) { if (gDebugOn) debugFinish(); else debugStart(); }
@@ -2005,43 +2053,23 @@ static void toggleSetting(bool *value) {
 
 // ---------------------------------------------------------------- app icons
 //
-// Icons in the "appIconsFolder" folder (by default %APPDATA%\Win-Helper\icons) replace app
-// icons: Plex.ico or Plex.png replaces the icon of Plex.exe. In the app's windows (title
-// bar, taskbar button, Alt+Tab) on the main thread, using the same window notifications as
-// the title bar colors; in its shortcuts (Start menu, taskbar pins, desktop) on a thread of
-// its own, which keeps the shortcuts' original icons in shortcut-icons.txt to put back.
+// "plexAppIcon": the Plex icon built into win-helper.exe (resource IDI_PLEX) replaces
+// Plex's: in its windows (title bar, taskbar button, Alt+Tab) on the main thread, using
+// the same window notifications as the title bar colors; in its shortcuts (Start menu,
+// taskbar pins, desktop) on a thread of its own, which points them at the icon in this
+// exe and keeps their original icons in shortcut-icons.txt to put back.
 
-#define MAX_ICONS 64
+#define IDI_PLEX 201
+#define MAX_ICONS 4
 typedef struct {
   wchar_t app[64];  // Plex.exe
   HICON big, small;
 } AppIcon;
 static AppIcon gIcons[MAX_ICONS];
 static int gIconCount;
-static wchar_t gIconSetting[MAX_PATH];  // appIconsFolder as written ("" = default)
-static wchar_t gIconDir[MAX_PATH];      // resolved
-static SRWLOCK gIconDirLock = SRWLOCK_INIT;
-static HANDLE gIconWatch = INVALID_HANDLE_VALUE;
+static volatile bool gPlexIcon = true;  // settings.yaml: plexAppIcon
 static HANDLE gShortcutWake;            // tells the shortcut thread to look again
 static HWINEVENTHOOK gFgHook;
-
-static bool iconFileApp(const wchar_t *file, wchar_t *app) {  // Plex.png -> Plex.exe
-  const wchar_t *dot = wcsrchr(file, L'.');
-  if (!dot || (_wcsicmp(dot, L".ico") && _wcsicmp(dot, L".png")) || dot - file > 58) return false;
-  _snwprintf(app, 64, L"%.*ls.exe", (int)(dot - file), file);
-  return true;
-}
-
-static HICON loadIconFile(const wchar_t *path, int size) {
-  const wchar_t *dot = wcsrchr(path, L'.');
-  if (dot && !_wcsicmp(dot, L".ico")) return (HICON)LoadImageW(NULL, path, IMAGE_ICON, size, size, LR_LOADFROMFILE);
-  FILE *f = _wfopen(path, L"rb");  // .png: Windows makes icons straight from PNG data
-  if (!f) return NULL;
-  static BYTE data[4 << 20];
-  size_t n = fread(data, 1, sizeof data, f);
-  fclose(f);
-  return n ? CreateIconFromResourceEx(data, (DWORD)n, TRUE, 0x00030000, size, size, LR_DEFAULTCOLOR) : NULL;
-}
 
 // The program file name of a window's process.
 static bool windowExe(HWND w, wchar_t *name) {
@@ -2114,7 +2142,7 @@ static BOOL CALLBACK iconEnum(HWND w, LPARAM lp) {
 
 static void windowWatchUpdate(void);
 
-// (Re)loads the icons in the folder and updates open windows. Main thread.
+// (Re)loads the built-in icons that are turned on and updates open windows. Main thread.
 static void iconsLoad(void) {
   static AppIcon old[MAX_ICONS];
   int oldCount = gIconCount;
@@ -2122,29 +2150,18 @@ static void iconsLoad(void) {
   gIconCount = 0;
   UINT dpi = GetDpiForSystem();
   int big = MulDiv(32, dpi, 96), small = MulDiv(16, dpi, 96);
-  wchar_t pattern[MAX_PATH + 4], path[MAX_PATH];
-  _snwprintf(pattern, MAX_PATH + 4, L"%ls\\*", gIconDir);
-  WIN32_FIND_DATAW fd;
-  HANDLE h = gIconDir[0] ? FindFirstFileW(pattern, &fd) : INVALID_HANDLE_VALUE;
-  if (h != INVALID_HANDLE_VALUE) {
-    do {
-      AppIcon icon;
-      if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || gIconCount >= MAX_ICONS || !iconFileApp(fd.cFileName, icon.app)) continue;
-      if (iconFor(icon.app)) continue;  // both Plex.ico and Plex.png: the first one
-      _snwprintf(path, MAX_PATH, L"%ls\\%ls", gIconDir, fd.cFileName);
-      icon.big = loadIconFile(path, big);
-      icon.small = loadIconFile(path, small);
-      if (!icon.big || !icon.small) {
-        LOG("app icon: couldn't read %ls\n", fd.cFileName);
-        if (icon.big) DestroyIcon(icon.big);
-        if (icon.small) DestroyIcon(icon.small);
-        continue;
-      }
-      gIcons[gIconCount++] = icon;
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
+  if (gPlexIcon) {
+    AppIcon icon;
+    wcscpy(icon.app, L"Plex.exe");
+    icon.big = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDI_PLEX), IMAGE_ICON, big, big, 0);
+    icon.small = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDI_PLEX), IMAGE_ICON, small, small, 0);
+    if (icon.big && icon.small) gIcons[gIconCount++] = icon;
+    else {
+      if (icon.big) DestroyIcon(icon.big);
+      if (icon.small) DestroyIcon(icon.small);
+    }
   }
-  LOG("app icons: %d in %ls\n", gIconCount, gIconDir);
+  LOG("app icons: %d\n", gIconCount);
   windowWatchUpdate();
   IconEnum e = { old, oldCount };
   EnumWindows(iconEnum, (LPARAM)&e);
@@ -2203,40 +2220,6 @@ static void recordDrop(ShortcutRecord *r) {
   gRecordsDirty = true;
 }
 
-// A shortcut icon must be an .ico file: a PNG gets an .ico wrapper in icon-cache.
-static bool shortcutIconPath(const wchar_t *dir, const wchar_t *file, wchar_t *out) {
-  _snwprintf(out, MAX_PATH, L"%ls\\%ls", dir, file);
-  const wchar_t *dot = wcsrchr(file, L'.');
-  if (_wcsicmp(dot, L".png")) return true;
-  wchar_t cacheDir[MAX_PATH], cached[MAX_PATH];
-  if (!dataFile(cacheDir, L"icon-cache")) return false;
-  CreateDirectoryW(cacheDir, NULL);
-  _snwprintf(cached, MAX_PATH, L"%ls\\%.*ls.ico", cacheDir, (int)(dot - file), file);
-  WIN32_FILE_ATTRIBUTE_DATA src, dst;
-  if (GetFileAttributesExW(cached, GetFileExInfoStandard, &dst) && GetFileAttributesExW(out, GetFileExInfoStandard, &src) &&
-      CompareFileTime(&dst.ftLastWriteTime, &src.ftLastWriteTime) >= 0) {
-    wcscpy(out, cached);
-    return true;
-  }
-  FILE *f = _wfopen(out, L"rb");
-  if (!f) return false;
-  static BYTE png[4 << 20];
-  size_t n = fread(png, 1, sizeof png, f);
-  fclose(f);
-  if (n < 24 || memcmp(png, "\x89PNG", 4)) return false;
-  unsigned w = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
-  unsigned h = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
-  BYTE head[22] = { 0, 0, 1, 0, 1, 0, (BYTE)(w >= 256 ? 0 : w), (BYTE)(h >= 256 ? 0 : h), 0, 0, 1, 0, 32, 0,
-                    (BYTE)n, (BYTE)(n >> 8), (BYTE)(n >> 16), (BYTE)(n >> 24), 22, 0, 0, 0 };
-  f = _wfopen(cached, L"wb");
-  if (!f) return false;
-  fwrite(head, 1, sizeof head, f);
-  fwrite(png, 1, n, f);
-  fclose(f);
-  wcscpy(out, cached);
-  return true;
-}
-
 // The app a shortcut starts: its target's file name, or for apps started through
 // Squirrel's Update.exe (Discord, Teams, ...) the app after "--processStart".
 static bool shortcutApp(IShellLinkW *link, wchar_t *app) {
@@ -2261,44 +2244,60 @@ static bool shortcutApp(IShellLinkW *link, wchar_t *app) {
   return true;
 }
 
-typedef struct { wchar_t app[64], file[64]; } IconFile;
+typedef struct { wchar_t app[64]; int resource; } IconFile;
 
-// Brings one shortcut in line with the icons folder. Returns true if it changed.
-static bool shortcutUpdate(const wchar_t *lnk, const IconFile *icons, int iconCount, const wchar_t *dir) {
+// Is this icon file there? (Environment variables like %USERPROFILE% expanded.)
+static bool iconFileExists(const wchar_t *path) {
+  wchar_t full[MAX_PATH];
+  if (!path[0] || !ExpandEnvironmentStringsW(path, full, MAX_PATH)) return false;
+  return GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES;
+}
+
+// Brings one shortcut in line with the built-in icons (in exe). Returns true if it changed.
+static bool shortcutUpdate(const wchar_t *lnk, const IconFile *icons, int iconCount, const wchar_t *exe) {
   IShellLinkW *link;
   IPersistFile *file;
   bool changed = false;
   if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link))) return false;
   if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file))) {
-    wchar_t app[64], current[MAX_PATH] = L"", wanted[MAX_PATH] = L"";
-    int index = 0;
+    wchar_t app[64], current[MAX_PATH] = L"";
+    int index = 0, wanted = 0;  // wanted: the icon's resource ID
     if (SUCCEEDED(IPersistFile_Load(file, lnk, STGM_READ)) && shortcutApp(link, app)) {
       IShellLinkW_GetIconLocation(link, current, MAX_PATH, &index);
-      for (int i = 0; i < iconCount && !wanted[0]; i++)
-        if (!_wcsicmp(app, icons[i].app) && !shortcutIconPath(dir, icons[i].file, wanted)) wanted[0] = 0;
+      for (int i = 0; i < iconCount && !wanted; i++)
+        if (!_wcsicmp(app, icons[i].app)) wanted = icons[i].resource;
       ShortcutRecord *r = recordFor(lnk);
-      if (wanted[0] && (_wcsicmp(current, wanted) || index != 0)) {
-        // Is the current icon one of ours (an earlier icon for this app)? Then the
-        // recorded original stays; otherwise it's the original, possibly rewritten by an
-        // app update since.
+      if (wanted && (_wcsicmp(current, exe) || index != -wanted)) {
+        // Is the current icon one of ours: this exe's, or from the icon folders of
+        // Win-Helper up to 1.49 (an icon named after the app, or its icon-cache)? Then it
+        // isn't the original; otherwise it is, possibly rewritten by an app update since.
         const wchar_t *curFile = wcsrchr(current, L'\\');
         curFile = curFile ? curFile + 1 : current;
+        const wchar_t *exeFile = wcsrchr(exe, L'\\');
+        exeFile = exeFile ? exeFile + 1 : exe;
         size_t appLen = wcslen(app) - 4;  // without .exe
-        bool ours = r && ((dir[0] && !_wcsnicmp(current, dir, wcslen(dir))) || wcsstr(current, L"\\Win-Helper\\icon-cache\\") ||
-                          (!_wcsnicmp(curFile, app, appLen) && curFile[appLen] == L'.'));
-        if (!r && gRecordCount < 256) r = &gRecords[gRecordCount++];
+        bool ours = !_wcsicmp(curFile, exeFile) || wcsstr(current, L"\\Win-Helper\\icon-cache\\") ||
+                    (!_wcsnicmp(curFile, app, appLen) && curFile[appLen] == L'.');
+        if (!r && gRecordCount < 256) {
+          r = &gRecords[gRecordCount++];
+          _snwprintf(r->lnk, MAX_PATH, L"%ls", lnk);
+          r->icon[0] = 0;  // if the current one is ours, the original is the app's own icon
+          r->index = 0;
+          gRecordsDirty = true;
+        }
         if (r) {
           if (!ours) {
-            _snwprintf(r->lnk, MAX_PATH, L"%ls", lnk);
             _snwprintf(r->icon, MAX_PATH, L"%ls", current);
             r->index = index;
             gRecordsDirty = true;
           }
-          IShellLinkW_SetIconLocation(link, wanted, 0);
+          IShellLinkW_SetIconLocation(link, exe, -wanted);
           changed = SUCCEEDED(IPersistFile_Save(file, lnk, TRUE));
         }
-      } else if (!wanted[0] && r) {  // its icon was removed: put the original back
-        IShellLinkW_SetIconLocation(link, r->icon, r->index);
+      } else if (!wanted && r) {  // its icon was turned off: put the original back
+        // (or the app's own icon, if the original icon file is gone)
+        if (iconFileExists(r->icon)) IShellLinkW_SetIconLocation(link, r->icon, r->index);
+        else IShellLinkW_SetIconLocation(link, L"", 0);
         changed = SUCCEEDED(IPersistFile_Save(file, lnk, TRUE));
         recordDrop(r);
       }
@@ -2313,7 +2312,7 @@ static bool shortcutUpdate(const wchar_t *lnk, const IconFile *icons, int iconCo
   return changed;
 }
 
-static int shortcutsInFolder(const wchar_t *dir, int depth, const IconFile *icons, int iconCount, const wchar_t *iconDir) {
+static int shortcutsInFolder(const wchar_t *dir, int depth, const IconFile *icons, int iconCount, const wchar_t *exe) {
   wchar_t pattern[MAX_PATH], path[MAX_PATH];
   _snwprintf(pattern, MAX_PATH, L"%ls\\*", dir);
   WIN32_FIND_DATAW fd;
@@ -2324,10 +2323,10 @@ static int shortcutsInFolder(const wchar_t *dir, int depth, const IconFile *icon
     if (fd.cFileName[0] == L'.') continue;
     _snwprintf(path, MAX_PATH, L"%ls\\%ls", dir, fd.cFileName);
     if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-      if (depth < 4) changed += shortcutsInFolder(path, depth + 1, icons, iconCount, iconDir);
+      if (depth < 4) changed += shortcutsInFolder(path, depth + 1, icons, iconCount, exe);
     } else {
       const wchar_t *dot = wcsrchr(fd.cFileName, L'.');
-      if (dot && !_wcsicmp(dot, L".lnk")) changed += shortcutUpdate(path, icons, iconCount, iconDir);
+      if (dot && !_wcsicmp(dot, L".lnk")) changed += shortcutUpdate(path, icons, iconCount, exe);
     }
   } while (FindNextFileW(h, &fd));
   FindClose(h);
@@ -2345,37 +2344,23 @@ static void shortcutFolders(wchar_t dirs[SHORTCUT_FOLDERS][MAX_PATH]) {
              appData ? appData : L"");
 }
 
-// Every shortcut against the icons folder; with restoreAll, every recorded shortcut back
+// Every shortcut against the built-in icons; with restoreAll, every recorded shortcut back
 // to its original icon (for uninstalling).
 static void shortcutsUpdate(bool restoreAll) {
-  static IconFile icons[MAX_ICONS];
+  IconFile icons[MAX_ICONS];
   int iconCount = 0;
-  wchar_t dir[MAX_PATH];
-  AcquireSRWLockShared(&gIconDirLock);
-  wcscpy(dir, gIconDir);
-  ReleaseSRWLockShared(&gIconDirLock);
-  if (!restoreAll && dir[0]) {
-    wchar_t pattern[MAX_PATH + 4];
-    _snwprintf(pattern, MAX_PATH + 4, L"%ls\\*", dir);
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(pattern, &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-      do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && iconCount < MAX_ICONS && wcslen(fd.cFileName) < 64 &&
-            iconFileApp(fd.cFileName, icons[iconCount].app)) {
-          wcscpy(icons[iconCount].file, fd.cFileName);
-          iconCount++;
-        }
-      } while (FindNextFileW(h, &fd));
-      FindClose(h);
-    }
+  wchar_t exe[MAX_PATH];
+  if (!GetModuleFileNameW(NULL, exe, MAX_PATH)) return;
+  if (!restoreAll && gPlexIcon) {
+    wcscpy(icons[iconCount].app, L"Plex.exe");
+    icons[iconCount++].resource = IDI_PLEX;
   }
   recordsLoad();
   wchar_t dirs[SHORTCUT_FOLDERS][MAX_PATH];
   shortcutFolders(dirs);
   int changed = 0;
   for (int i = 0; i < SHORTCUT_FOLDERS; i++)
-    if (dirs[i][0]) changed += shortcutsInFolder(dirs[i], 0, icons, iconCount, dir);
+    if (dirs[i][0]) changed += shortcutsInFolder(dirs[i], 0, icons, iconCount, exe);
   for (int i = gRecordCount - 1; i >= 0; i--)  // recorded shortcuts that are gone
     if (GetFileAttributesW(gRecords[i].lnk) == INVALID_FILE_ATTRIBUTES) recordDrop(&gRecords[i]);
   recordsSave();
@@ -2411,52 +2396,26 @@ static DWORD WINAPI shortcutThread(void *arg) {
 
 // ---- settings and startup
 
-// The folder appIconsFolder names ("" = the icons folder next to the settings).
-static void iconDirResolve(const wchar_t *setting, wchar_t *out) {
-  if (!setting[0]) {
-    if (!dataFile(out, L"icons")) { out[0] = 0; return; }
-    CreateDirectoryW(out, NULL);
-    return;
-  }
-  if (!ExpandEnvironmentStringsW(setting, out, MAX_PATH)) wcscpy(out, setting);
-  for (wchar_t *c = out; *c; c++) if (*c == L'/') *c = L'\\';
-  size_t n = wcslen(out);
-  if (n > 3 && out[n - 1] == L'\\') out[n - 1] = 0;
-}
-
-// After loading settings, and at startup. Main thread of the running copy only.
+// After loading settings (plexAppIcon changed), and at startup. Main thread of the running
+// copy only.
 static void iconsUpdate(void) {
   if (!gWnd) return;
-  wchar_t dir[MAX_PATH];
-  iconDirResolve(gIconSetting, dir);
-  bool moved = wcscmp(dir, gIconDir) != 0;
-  if (moved || !gShortcutWake) {
-    AcquireSRWLockExclusive(&gIconDirLock);
-    wcscpy(gIconDir, dir);
-    ReleaseSRWLockExclusive(&gIconDirLock);
-    if (gIconWatch != INVALID_HANDLE_VALUE) FindCloseChangeNotification(gIconWatch);
-    gIconWatch = dir[0] ? FindFirstChangeNotificationW(dir, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE)
-                        : INVALID_HANDLE_VALUE;
-    if (dir[0] && gIconWatch == INVALID_HANDLE_VALUE) LOG("app icons: folder %ls not found\n", dir);
-  }
   if (!gShortcutWake) {
     gShortcutWake = CreateEventW(NULL, FALSE, FALSE, NULL);
     HANDLE t = CreateThread(NULL, 0, shortcutThread, NULL, 0, NULL);
     if (t) CloseHandle(t);
-    iconsLoad();
-  } else if (moved) {
-    iconsLoad();
   }
+  iconsLoad();  // also wakes the shortcut thread
 }
 
-// ---------------------------------------------------------------- Steam and G-Helper
+// ---------------------------------------------------------------- Steam and G-Helper// ---------------------------------------------------------------- Steam and G-Helper
 //
-// "steamChangesGHelperModes": while G-Helper (the ASUS laptop app) is running, Steam
-// changes its modes, by sending G-Helper's own hotkeys (see its InputDispatcher.cs):
-// - a Steam window opening turns the GPU on (Standard) if it was in Eco, so it's ready
+// While G-Helper (the ASUS laptop app) is running, Steam changes its modes, by sending
+// G-Helper's own hotkeys (see its InputDispatcher.cs):
+// - "steamEnablesGHelperGpu": a Steam window opening turns the GPU on (Standard) if it was in Eco, so it's ready
 //   before a game starts, on the power brick; with Steam's windows closed (or on battery or USB-C)
 //   and no game running it goes back to Eco after 5 seconds, if it's still on;
-// - a running Steam game gets turbo, or its mode in "steamGameModes", and the mode from
+// - "steamChangesGHelperModes": a running Steam game gets turbo, or its mode in "steamGameModes", and the mode from
 //   before comes back when it ends. A mode switched to during a game is remembered for
 //   it in steamGameModes (written into settings.yaml).
 // The current modes come from G-Helper's config.json, which it writes about 2 seconds
@@ -2464,7 +2423,8 @@ static void iconsUpdate(void) {
 // the running game from Steam's RunningAppID registry value. Nothing is polled.
 
 #define MAX_GAME_MODES 64
-static bool gSteamModes = true;                 // settings.yaml: steamChangesGHelperModes
+static bool gSteamModes = true;                 // settings.yaml: steamChangesGHelperModes (performance modes)
+static bool gSteamGpu = true;                   // settings.yaml: steamEnablesGHelperGpu
 static char gGameNames[MAX_GAME_MODES][128];    // settings.yaml: steamGameModes (name or app ID)
 static int gGameModes[MAX_GAME_MODES];          // G-Helper mode for each
 static int gGameModeCount;
@@ -2587,8 +2547,9 @@ static void gHelperSetGpu(const GHelperConfig *c, int gpu) {
 }
 
 // G-Helper running, with its hotkeys on, and its config read: ready to switch.
+static bool gHelperWanted(void) { return gSteamModes || gSteamGpu; }  // anything to switch for Steam?
+
 static bool gHelperReady(GHelperConfig *c) {
-  if (!gSteamModes) return false;
   if (!gHelperRunning()) {  // not noticed starting? Look once more before giving up
     if (!gHelperFind()) { LOG("G-Helper: not running, nothing switched\n"); return false; }
     PostMessageW(gWnd, WM_WATCH_UPDATE, 0, 0);
@@ -2650,8 +2611,8 @@ static bool brickPower(void) {
 // here (from Eco) when it is; back to Eco 5 seconds after it isn't, once no game is
 // running (switching the GPU off under a game can crash it).
 static void steamGpuUpdate(void) {
-  bool plugged = pluggedIn(), brick = plugged && !onUsbC(), want = gSteamOpen && brick;
-  if (gSteamOpen && !brick && !gGpuOnByUs && gSteamModes)
+  bool plugged = pluggedIn(), brick = plugged && !onUsbC(), want = gSteamOpen && brick && gSteamGpu;
+  if (gSteamOpen && !brick && !gGpuOnByUs && gSteamGpu)
     LOG("G-Helper: %s, GPU left in Eco\n", plugged ? "on USB-C power" : "on battery");
   if (want && !gGpuOnByUs) {
     GHelperConfig *c = malloc(sizeof *c);
@@ -2685,7 +2646,7 @@ static void steamEcoTimer(void) {
 
 // Plugged in or unplugged (WM_POWERBROADCAST).
 static void steamPowerChanged(void) {
-  if (!gSteamModes || !gWnd) return;
+  if (!gSteamGpu || !gWnd) return;
   LOG("power: %s\n", !pluggedIn() ? "on battery" : onUsbC() ? "USB-C" : "power brick");
   steamGpuUpdate();
 }
@@ -2707,7 +2668,7 @@ static void steamRecheck(void) {
 
 // From the window notifications.
 static void steamWindowEvent(DWORD ev, HWND w) {
-  if (!gSteamModes) return;
+  if (!gSteamGpu) return;
   if (ev == EVENT_OBJECT_SHOW) { if (!gSteamOpen && steamWindow(w)) steamOpenChanged(true); return; }
   if (gSteamOpen && !gSteamRecheckPending) {  // hidden or closed: is a Steam window still open?
     gSteamRecheckPending = true;
@@ -2794,7 +2755,7 @@ static void gamepadBacklightEvaluate(void);
 
 // The running game's performance mode (when it starts, or when G-Helper starts during it).
 static void steamGameSetMode(void) {
-  if (!gSteamGame) return;
+  if (!gSteamGame || !gSteamModes) return;
   GHelperConfig *c = malloc(sizeof *c);
   if (c && gHelperReady(c)) {
     int e = steamGameEntry(gSteamGame, gSteamGameKey);
@@ -2845,6 +2806,7 @@ static void steamGameChanged(DWORD id) {
   steamEcoCheck();
   gamepadBacklightEvaluate();
   btdApply(false);
+  cmfGameUpdate();
 }
 
 static DWORD steamRunningGame(void) {
@@ -2878,16 +2840,16 @@ static void steamUpdate(void) {
     steamKeyWatch();
   }
   windowWatchUpdate();
-  if (!gSteamModes) {  // turned off: forget what was switched, so nothing is switched back
+  if (!gSteamGpu) {  // turned off: forget what was switched, so nothing is switched back
     KillTimer(gWnd, TIMER_STEAM_ECO);
     gGpuOnByUs = false;
-    gPerfSaved = gPerfSet = -1;
     gSteamOpen = false;
   } else {
     steamRecheck();
   }
+  if (!gSteamModes) gPerfSaved = gPerfSet = -1;
   steamGameChanged(steamRunningGame());  // the running game is followed for the gamepad backlight too
-  if (gSteamModes && gHelperFind()) {  // already running
+  if (gHelperWanted() && gHelperFind()) {  // already running
     windowWatchUpdate();
     gHelperCatchUp();
   }
@@ -2896,7 +2858,7 @@ static void steamUpdate(void) {
 // G-Helper started (a window of it was created; found here) or was already running when
 // this was turned on: catch up after a moment, once its hotkeys are registered.
 static void gHelperStarted(void) {
-  if (!gSteamModes || !gHelperFind()) return;
+  if (!gHelperWanted() || !gHelperFind()) return;
   PostMessageW(gWnd, WM_WATCH_UPDATE, 0, 0);  // no need to watch for it starting any more (called from a notification)
   SetTimer(gWnd, TIMER_GHELPER_UP, 3000, NULL);
 }
@@ -2918,6 +2880,52 @@ static void gHelperExited(void) {
   gGpuOnByUs = false;
   gPerfSaved = gPerfSet = -1;
   windowWatchUpdate();  // watch for it starting again
+}
+
+// ---- tray menu: G-Helper's modes by hand (main thread), with its hotkeys like the rest
+
+static void gHelperMenu(HMENU menu) {
+  if (!gHelperRunning() && !gHelperFind()) return;
+  GHelperConfig *c = malloc(sizeof *c);
+  if (c && gHelperConfigRead(c) && gHelperInt(c, "skip_hotkeys", 0) != 1) {
+    int now = gHelperInt(c, "performance_mode", -1);
+    static const int order[5] = { 2, 0, 1, 3, 4 };  // silent, balanced, turbo, custom modes
+    static const wchar_t *const names[3] = { L"Balanced", L"Turbo", L"Silent" };
+    addHeader(menu, L"Mode");
+    for (int i = 0; i < 5; i++) {
+      int m = order[i];
+      wchar_t text[64];
+      if (m < 3) {
+        wcscpy(text, names[m]);
+      } else {  // a custom mode, if made in G-Helper
+        char key[16], name[48] = "";
+        snprintf(key, sizeof key, "mode_name_%d", m);
+        if (!gHelperValue(c, key, NULL, name, sizeof name)) continue;
+        if (!name[0]) snprintf(name, sizeof name, "Custom %d", m - 2);
+        if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, text, 64)) continue;
+      }
+      addChoice(menu, ID_GH_MODE + m, now == m, text);
+    }
+    int gpu = gHelperInt(c, "gpu_mode", -1), autoGpu = gHelperInt(c, "gpu_auto", 0);
+    if (autoGpu == 1) addHeader(menu, L"GPU: Optimized (set in G-Helper)");
+    else if (gpu == 2) addHeader(menu, L"GPU: Ultimate (set in G-Helper)");
+    else addToggle(menu, ID_GH_GPU, gpu == GH_GPU_STANDARD, L"Enable GPU");
+  }
+  free(c);
+}
+
+static void gHelperMenuCommand(int cmd) {
+  GHelperConfig *c = malloc(sizeof *c);
+  if (c && gHelperRunning() && gHelperConfigRead(c)) {
+    if (cmd >= ID_GH_MODE && cmd <= ID_GH_MODE + 4) gHelperSetMode(c, cmd - ID_GH_MODE);  // during a game: remembered for it
+    if (cmd == ID_GH_GPU) {
+      bool on = gHelperInt(c, "gpu_mode", -1) != GH_GPU_STANDARD;
+      gGpuOnByUs = false;  // yours now: not switched back when Steam closes
+      KillTimer(gWnd, TIMER_STEAM_ECO);
+      gHelperSetGpu(c, on ? GH_GPU_STANDARD : GH_GPU_ECO);
+    }
+  }
+  free(c);
 }
 
 // ---------------------------------------------------------------- keyboard backlight and fullscreen video
@@ -3956,7 +3964,7 @@ static BOOL CALLBACK tbEnum(HWND w, LPARAM lp) {
 static void windowWatchUpdate(void) {
   // Shown windows; with Steam on, also hidden and closed ones (to notice Steam closing).
   // And while G-Helper isn't running, created ones (to notice it starting).
-  int want = gSteamModes ? (gGHelperProcess ? 2 : 3) : gTbAppCount || gIconCount ? 1 : 0;
+  int want = gHelperWanted() ? (gGHelperProcess ? 2 : 3) : gTbAppCount || gIconCount ? 1 : 0;
   static int have;
   if (want != have && gTbHook) { UnhookWinEvent(gTbHook); gTbHook = NULL; }
   if (want && !gTbHook)
@@ -4222,7 +4230,6 @@ static void debugFinish(void) {
 #define FOUND_UPDATES 16
 #define FOUND_JUMP    32
 #define FOUND_TBCOLORS 64
-#define FOUND_ICONS   256
 #define FOUND_STEAM   4096
 #define FOUND_GAMEMODES 8192
 #define FOUND_VIDEO   16384
@@ -4235,7 +4242,12 @@ static void debugFinish(void) {
 #define FOUND_PLEX_AUDIO 2097152
 #define FOUND_REMAPS_ON 4194304
 #define FOUND_WIN_CTRL 8388608
-#define FOUND_ALL     (FOUND_REMAPS_ON | FOUND_WIN_CTRL | FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | \
+#define FOUND_PLEX_ICON 16777216
+#define FOUND_STEAM_GPU 33554432
+#define FOUND_CMF_LAG 67108864
+#define FOUND_CMF_WARN 134217728
+#define FOUND_ALL     (FOUND_REMAPS_ON | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | \
+                       FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_MODE | FOUND_BTD_GAMING | \
                        FOUND_BTD_CONNECTION | FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
@@ -4248,9 +4260,9 @@ typedef struct {
   char tbApps[MAX_TB_APPS][64];
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
-  char iconFolder[MAX_PATH];
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
-  bool keyRemapsOn, winAsCtrl;
+  bool keyRemapsOn, winAsCtrl, plexIcon, steamGpu, cmfGameLag;
+  int cmfWarn;
   int btdDefaultMode, btdConnection;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
@@ -4470,9 +4482,21 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     } else if (!strcmp(key, "balancedModeGames")) {  // 1.33: converted to steamGameModes
       st->found |= FOUND_OBSOLETE;
       inBalanced = !*value;
-    } else if (!strcmp(key, "appIconsFolder")) {
-      snprintf(st->iconFolder, sizeof st->iconFolder, "%s", value);
-      st->found |= FOUND_ICONS;
+    } else if (!strcmp(key, "appIconsFolder")) {  // up to 1.49: replaced by built-in icons
+      st->found |= FOUND_OBSOLETE;
+    } else if (!strcmp(key, "plexAppIcon") || !strcmp(key, "steamEnablesGHelperGpu") || !strcmp(key, "cmfBudsLowLagForSteamGames")) {
+      bool *flag = key[0] == 'p' ? &st->plexIcon : key[0] == 's' ? &st->steamGpu : &st->cmfGameLag;
+      if (!yamlBool(value, flag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= key[0] == 'p' ? FOUND_PLEX_ICON : key[0] == 's' ? FOUND_STEAM_GPU : FOUND_CMF_LAG;
+    } else if (!strcmp(key, "cmfBudsLowBatteryWarning")) {
+      char *end;
+      long v = strtol(value, &end, 10);
+      if (end == value || *end || v < 0 || v > 100) {
+        snprintf(err, errLen, "cmfBudsLowBatteryWarning must be 0 (off) or a percentage, like 10 (line %d)", lineNo);
+        return false;
+      }
+      st->cmfWarn = (int)v;
+      st->found |= FOUND_CMF_WARN;
     } else if (!strcmp(key, "plexTitleBarColor")) {
       COLORREF c;
       st->tbAppCount = 0;
@@ -4524,6 +4548,7 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       LOG("settings: ignoring unknown \"%s\"\n", key);
     }
   }
+  if ((st->found & FOUND_STEAM) && !(st->found & FOUND_STEAM_GPU)) st->steamGpu = st->steamModes;  // 1.49: was one setting
   if (st->legacyTb && !(st->found & FOUND_TBCOLORS)) {
     int plex = -1;
     for (int i = 0; i < st->tbAppCount; i++)
@@ -4564,9 +4589,9 @@ static const char kSecPlex[] =
   "# Plex\n"
   "# ======================================================================================\n"
   "\n";
-static const char kSecIcons[] =
+static const char kSecCmf[] =
   "# ======================================================================================\n"
-  "# App icons\n"
+  "# CMF Buds 2\n"
   "# ======================================================================================\n"
   "\n";
 static const char kSecSteam[] =
@@ -4615,16 +4640,19 @@ static const char kHelpJump[] =
   "#   a size  in mm, like 2: a sudden change of more than this between two touchpad\n"
   "#           reports is held back until it's clear whether it was real. It never limits\n"
   "#           how fast you can drag. Try 2 if the cursor jumps when you start a drag fast.\n";
+static const char kHelpSteamGpu[] =
+  "# While G-Helper is running and a Steam window is open:\n"
+  "#   true   on the power brick (not USB-C or battery), the GPU is turned on (Standard\n"
+  "#          mode), so it's ready before you start a game. It goes back to Eco 5 seconds\n"
+  "#          after Steam's windows are closed (or you unplug) and no game is running, if it\n"
+  "#          was in Eco before. If you turn the GPU on or off yourself meanwhile, that's kept.\n"
+  "#   false  leave the GPU alone.\n";
 static const char kHelpSteam[] =
-  "# While G-Helper (the ASUS laptop app) is running:\n"
-  "#   true   - on the power brick (not USB-C or battery), the GPU is turned on (Standard\n"
-  "#            mode) while a Steam window is open, so it's ready before you start a game.\n"
-  "#            It goes back to Eco 5 seconds after Steam's windows are closed (or you\n"
-  "#            unplug) and no game is running, if it was in Eco before.\n"
-  "#          - a running Steam game gets turbo (or its mode in steamGameModes), and the\n"
-  "#            mode you had before comes back when it ends.\n"
-  "#          Modes you change yourself in G-Helper meanwhile are kept.\n"
-  "#   false  leave G-Helper alone.\n";
+  "# While G-Helper is running and a Steam game is running:\n"
+  "#   true   the game gets turbo (or its mode in steamGameModes), and the mode you had before\n"
+  "#          comes back when it ends. A mode you switch to during the game is kept, and\n"
+  "#          remembered for that game.\n"
+  "#   false  leave the performance mode alone.\n";
 static const char kHelpVideo[] =
   "# During fullscreen videos:\n"
   "#   true   off while a video plays in fullscreen, in any app that shows up in the\n"
@@ -4648,13 +4676,22 @@ static const char kHelpGameModes[] =
   "#   steamGameModes:\n"
   "#     \"Total War: SHOGUN 2\": balanced\n"
   "# Games not listed get turbo. {} means none. Delete a line to make that game use turbo again.\n";
-static const char kHelpIcons[] =
-  "# A folder with icons named after the app they replace:\n"
-  "#   \"\"         the icons folder next to this file.\n"
-  "#   a folder   like \"C:\\Users\\you\\Icons\". %USERPROFILE% and similar work.\n"
-  "# Name each icon after the app's program file (see Task Manager > Details): Plex.ico or\n"
-  "# Plex.png replaces the icon of Plex.exe, in its windows and in its shortcuts (Start\n"
-  "# menu, taskbar pins, desktop). Adding, changing or removing an icon applies at once.\n";
+static const char kHelpPlexIcon[] =
+  "# Plex app icon:\n"
+  "#   true   the Plex app's windows and shortcuts (Start menu, taskbar pins, desktop) get\n"
+  "#          Win-Helper's Plex icon.\n"
+  "#   false  Plex's own icon.\n";
+static const char kHelpCmfLag[] =
+  "# Low lag mode while a Steam game is running:\n"
+  "#   true   the earbuds' low lag mode is turned on when a Steam game starts, so sound keeps\n"
+  "#          up better with the picture, and off again when it ends. Only while the earbuds\n"
+  "#          are connected to this PC.\n"
+  "#   false  leave it alone.\n";
+static const char kHelpCmfWarn[] =
+  "# Low battery warning:\n"
+  "#   0         off.\n"
+  "#   a number  a percentage, like 10: a notification when the left or right earbud drops to\n"
+  "#             this level or below.\n";
 static const char kHelpPlexColor[] =
   "# Title bar color for the Plex app (Plex.exe), which keeps a light title bar in dark mode:\n"
   "#   \"\"        leave it as Plex draws it.\n"
@@ -4779,10 +4816,10 @@ static void settingsWrite(void) {
   char color[16] = "\"\"";
   if (plex >= 0)
     snprintf(color, sizeof color, "\"#%02X%02X%02X\"", GetRValue(gTbColors[plex]), GetGValue(gTbColors[plex]), GetBValue(gTbColors[plex]));
-  fprintf(f, "%s%splexTitleBarColor: %s\n\n%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n", kSecPlex,
-          kHelpPlexColor, color, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false");
-  fprintf(f, "\n%s%ssteamChangesGHelperModes: %s\n\n%s", kSecSteam, kHelpSteam, gSteamModes ? "true" : "false",
-          kHelpGameModes);
+  fprintf(f, "%s%splexAppIcon: %s\n\n%splexTitleBarColor: %s\n\n%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n",
+          kSecPlex, kHelpPlexIcon, gPlexIcon ? "true" : "false", kHelpPlexColor, color, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false");
+  fprintf(f, "\n%s%ssteamEnablesGHelperGpu: %s\n\n%ssteamChangesGHelperModes: %s\n\n%s", kSecSteam, kHelpSteamGpu,
+          gSteamGpu ? "true" : "false", kHelpSteam, gSteamModes ? "true" : "false", kHelpGameModes);
   fputs(gGameModeCount ? "steamGameModes:\n" : "steamGameModes: {}\n", f);
   for (int i = 0; i < gGameModeCount; i++) {
     fputs("  ", f);
@@ -4792,11 +4829,8 @@ static void settingsWrite(void) {
   fprintf(f, "\n%s%sbtd700DefaultMode: %s\n\n%sbtd700GamingModeForSteamGames: %s\n\n%sbtd700Connection: %s\n", kSecBtd,
           kHelpBtdMode, kBtdModes[gBtdDefaultMode], kHelpBtdGames, gBtdGaming ? "true" : "false", kHelpBtdConnection,
           kBtdConnections[gBtdConnection]);
-  char folder[MAX_PATH];
-  snprintf(folder, sizeof folder, "%ls", gIconSetting);
-  fprintf(f, "\n%s%sappIconsFolder: ", kSecIcons, kHelpIcons);
-  yamlPut(f, folder);
-  fputc('\n', f);
+  fprintf(f, "\n%s%scmfBudsLowLagForSteamGames: %s\n\n%scmfBudsLowBatteryWarning: %d\n", kSecCmf, kHelpCmfLag,
+          gCmfGameLag ? "true" : "false", kHelpCmfWarn, gCmfWarnAt);
   fclose(f);
   markOwnWrite(path);
 }
@@ -4930,9 +4964,17 @@ static void settingsApply(Settings *st, bool userEdit) {
   }
   gTbAppCount = st->tbAppCount;
   titleBarsUpdate();
-  if (!MultiByteToWideChar(CP_UTF8, 0, st->iconFolder, -1, gIconSetting, MAX_PATH)) gIconSetting[0] = 0;
-  iconsUpdate();
-  bool steamChanged = st->steamModes != gSteamModes;
+  if (st->plexIcon != gPlexIcon) {
+    gPlexIcon = st->plexIcon;
+    iconsUpdate();
+  }
+  gCmfWarnAt = st->cmfWarn;
+  if (st->cmfGameLag != gCmfGameLag) {
+    gCmfGameLag = st->cmfGameLag;
+    if (gWnd) cmfGameUpdate();
+  }
+  bool steamChanged = st->steamModes != gSteamModes || st->steamGpu != gSteamGpu;
+  gSteamGpu = st->steamGpu;
   for (int i = 0; i < st->gameModeCount; i++) {
     memcpy(gGameNames[i], st->gameNames[i], 128);
     gGameModes[i] = st->gameModes[i];
@@ -4984,7 +5026,8 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->keyRemapsOn = st->winAsCtrl = true;  // for anything the file leaves out
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->keyRemapsOn = st->winAsCtrl = st->plexIcon = st->steamGpu = st->cmfGameLag = true;
+  st->cmfWarn = 10;  // for anything the file leaves out
   st->tbAppCount = 1;  // plexTitleBarColor: "#1C1C1C"
   snprintf(st->tbApps[0], 64, "Plex.exe");
   st->tbColors[0] = RGB(0x1C, 0x1C, 0x1C);
@@ -4996,9 +5039,10 @@ static void settingsDefaults(Settings *st) {
 static bool settingsDocsCurrent(const char *text) {
   static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpJump, kHelpPlexColor,
                                        kHelpPlexAudio, kHelpPlexScan,
-                                       kHelpIcons, kHelpSteam, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
+                                       kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
                                        kHelpBtdGames, kHelpBtdConnection, kHelpRemapsOn, kHelpWinCtrl, kHelpRemaps, kSecGeneral, kSecDrag,
-                                       kSecRemaps, kSecPlex, kSecIcons, kSecSteam, kSecBacklight, kSecBtd };
+                                       kSecRemaps, kSecPlex, kSecSteam, kSecBacklight, kSecBtd,
+                                       kSecCmf, kHelpCmfLag, kHelpCmfWarn };
   static char plain[65536];  // without the \r an editor may have added
   size_t o = 0;
   for (const char *c = text; *c && o < sizeof plain - 1; c++)
@@ -5355,6 +5399,561 @@ static void cleanUpdateDownloads(void) {
   }
 }
 
+// ---------------------------------------------------------------- CMF Buds 2
+//
+// Nothing / CMF earbuds have a control channel: a Bluetooth serial (RFCOMM) service,
+// UUID aeac4a03-dff5-498f-843a-34487cf133eb, used by the Nothing X app. While CMF Buds are
+// connected to this PC, a thread of their own keeps it open: battery levels for the tray
+// menu, its tooltip and the low battery warning, and the noise control, spatial audio,
+// Ultra Bass and low lag mode items. "cmfBudsLowLagForSteamGames" turns low lag mode on
+// during Steam games.
+// The protocol, as worked out by others (ear-web, ear-tray, cmfpc): frames
+//   55 60 01 | command (2, LE) | payload length (2, LE) | operation ID | payload | CRC-16/MODBUS (2, LE)
+// A reply has the request's command with the top bit cleared (C007 -> 4007); the buds
+// also send some by themselves when something changes (E001 battery, E003 noise control).
+// Winsock's Bluetooth sockets don't reach this service on some earbuds, so the connection
+// uses WinRT's StreamSocket, as ear-tray does: the service name is built from the two
+// Bluetooth addresses and the UUID.
+
+static bool gCmfGameLag = true;  // settings.yaml: cmfBudsLowLagForSteamGames
+static int gCmfWarnAt = 10;      // settings.yaml: cmfBudsLowBatteryWarning (0 = off)
+
+typedef struct {
+  bool connected;
+  wchar_t name[64];
+  int left, right, box;             // battery %, -1 not known
+  bool leftCharging, rightCharging, boxCharging;
+  int anc;                          // CMF_ANC_*, -1 not known
+  int spatial, bass, lag;           // 0/1, -1 not known
+  int bassWire;                     // the Ultra Bass level as the buds report it
+} CmfState;
+#define CMF_ANC_ON 0
+#define CMF_ANC_TRANSPARENCY 1
+#define CMF_ANC_OFF 2
+static CmfState gCmf;
+static SRWLOCK gCmfLock = SRWLOCK_INIT;
+static HANDLE gCmfWake;  // devices changed, or something to send
+#define CMF_QUEUE 16
+static BYTE gCmfQueue[CMF_QUEUE][32];
+static int gCmfQueueLen[CMF_QUEUE], gCmfQueueCount;
+static bool gCmfLagByUs, gCmfLagUserOff;  // low lag turned on here for a game; turned off by hand during it
+static bool gCmfWarned[2];                // the low battery warning was shown (left, right)
+
+static CmfState cmfState(void) {
+  AcquireSRWLockShared(&gCmfLock);
+  CmfState s = gCmf;
+  ReleaseSRWLockShared(&gCmfLock);
+  return s;
+}
+
+static USHORT cmfCrc(const BYTE *p, int n) {
+  USHORT crc = 0xFFFF;
+  for (int i = 0; i < n; i++) {
+    crc ^= p[i];
+    for (int b = 0; b < 8; b++) crc = (crc & 1) ? (USHORT)((crc >> 1) ^ 0xA001) : (USHORT)(crc >> 1);
+  }
+  return crc;
+}
+
+// Queues a frame for the buds thread to send. Any thread.
+static void cmfSend(USHORT command, const BYTE *payload, int len) {
+  static BYTE op;
+  BYTE f[32];
+  int n = 0;
+  f[n++] = 0x55; f[n++] = 0x60; f[n++] = 0x01;
+  f[n++] = (BYTE)command; f[n++] = (BYTE)(command >> 8);
+  f[n++] = (BYTE)len; f[n++] = 0;
+  f[n++] = ++op ? op : ++op;
+  for (int i = 0; i < len && n < 28; i++) f[n++] = payload[i];
+  USHORT crc = cmfCrc(f, n);
+  f[n++] = (BYTE)crc; f[n++] = (BYTE)(crc >> 8);
+  AcquireSRWLockExclusive(&gCmfLock);
+  if (gCmfQueueCount < CMF_QUEUE) {
+    memcpy(gCmfQueue[gCmfQueueCount], f, n);
+    gCmfQueueLen[gCmfQueueCount++] = n;
+  }
+  ReleaseSRWLockExclusive(&gCmfLock);
+  if (gCmfWake) SetEvent(gCmfWake);
+}
+
+static void cmfQuery(USHORT command) { cmfSend(command, NULL, 0); }
+
+static void cmfQueryAll(void) {
+  cmfQuery(0xC007);  // battery
+  cmfQuery(0xC01E);  // noise control
+  cmfQuery(0xC04F);  // spatial audio
+  cmfQuery(0xC04E);  // Ultra Bass
+  cmfQuery(0xC041);  // low lag mode
+}
+
+// Tray menu actions (main thread). The state is updated when the buds confirm it.
+static void cmfSetAnc(int mode) {
+  static const BYTE wire[3] = { 0x01, 0x07, 0x05 };
+  BYTE p[3] = { 0x01, wire[mode], 0x00 };
+  cmfSend(0xF00F, p, 3);
+  cmfQuery(0xC01E);
+  LOG("CMF Buds: noise control %d\n", mode);
+}
+
+static void cmfSetSpatial(bool on) {
+  BYTE p[2] = { on ? 1 : 0, 0 };  // 1,0 = fixed spatial audio
+  cmfSend(0xF052, p, 2);
+  cmfQuery(0xC04F);
+  LOG("CMF Buds: spatial audio %d\n", on);
+}
+
+static void cmfSetBass(bool on) {
+  CmfState s = cmfState();
+  BYTE p[2] = { on ? 1 : 0, (BYTE)(s.bassWire > 0 ? s.bassWire : 6) };  // its level as it was (6: level 3)
+  cmfSend(0xF051, p, 2);
+  cmfQuery(0xC04E);
+  LOG("CMF Buds: Ultra Bass %d\n", on);
+}
+
+static void cmfSetLag(bool on) {
+  BYTE p[2] = { on ? 1 : 2, 0 };
+  cmfSend(0xF040, p, 2);
+  cmfQuery(0xC041);
+  LOG("CMF Buds: low lag mode %d\n", on);
+}
+
+// Low lag mode for Steam games: on while a game runs (unless turned off by hand during
+// it), back off when it ends if it was turned on here. Main thread: game changes, the
+// buds connecting or reporting their state, the setting changing.
+static void cmfGameUpdate(void) {
+  CmfState s = cmfState();
+  bool want = gSteamGame && gCmfGameLag;
+  if (!gSteamGame) gCmfLagUserOff = false;
+  if (!s.connected || s.lag < 0) return;
+  if (want && !gCmfLagByUs && !gCmfLagUserOff && s.lag == 0) {
+    gCmfLagByUs = true;
+    cmfSetLag(true);
+  } else if (!want && gCmfLagByUs) {
+    gCmfLagByUs = false;
+    if (s.lag == 1) cmfSetLag(false);
+  }
+}
+
+// Tray menu: low lag mode by hand.
+static void cmfToggleLag(void) {
+  CmfState s = cmfState();
+  bool on = s.lag != 1;
+  if (!on && gSteamGame) gCmfLagUserOff = true;  // left off until the game ends
+  gCmfLagByUs = false;
+  cmfSetLag(on);
+}
+
+// "Left 80% · Right 75% · Case 40% (charging)"
+static void cmfBatteryText(const CmfState *s, wchar_t *out, size_t n) {
+  wchar_t part[3][40];
+  const int levels[3] = { s->left, s->right, s->box };
+  const bool charging[3] = { s->leftCharging, s->rightCharging, s->boxCharging };
+  static const wchar_t *const names[3] = { L"Left", L"Right", L"Case" };
+  for (int i = 0; i < 3; i++) {
+    if (levels[i] < 0) _snwprintf(part[i], 40, L"%ls \x2013", names[i]);
+    else _snwprintf(part[i], 40, L"%ls %d%%%ls", names[i], levels[i], charging[i] ? L" (charging)" : L"");
+  }
+  _snwprintf(out, n, L"%ls \x00B7 %ls \x00B7 %ls", part[0], part[1], part[2]);
+}
+
+// The buds reported something (WM_CMF_CHANGED): tooltip, low battery warning, low lag.
+static void cmfChanged(void) {
+  CmfState s = cmfState();
+  if (s.connected) {
+    wchar_t text[96];
+    cmfBatteryText(&s, text, 96);
+    _snwprintf(gNid.szTip, 128, L"Win-Helper\n%ls: %ls", s.name, text);
+  } else {
+    wcscpy(gNid.szTip, L"Win-Helper");
+  }
+  if (gNid.hWnd) Shell_NotifyIconW(NIM_MODIFY, &gNid);
+  const int levels[2] = { s.left, s.right };
+  const bool charging[2] = { s.leftCharging, s.rightCharging };
+  static const wchar_t *const sides[2] = { L"left", L"right" };
+  for (int i = 0; i < 2 && s.connected; i++) {
+    if (levels[i] < 0) continue;
+    if (charging[i] || levels[i] > gCmfWarnAt) { gCmfWarned[i] = false; continue; }
+    if (gCmfWarnAt > 0 && !gCmfWarned[i]) {
+      gCmfWarned[i] = true;
+      wchar_t msg[128];
+      _snwprintf(msg, 128, L"The %ls earbud is at %d%%.", sides[i], levels[i]);
+      trayNotify(L"CMF Buds battery low", msg);
+      LOG("CMF Buds: %ls earbud at %d%%: warned\n", sides[i], levels[i]);
+    }
+  }
+  cmfGameUpdate();
+}
+
+// A frame from the buds (buds thread).
+static void cmfFrame(USHORT command, const BYTE *p, int len) {
+  bool changed = true;
+  AcquireSRWLockExclusive(&gCmfLock);
+  switch (command) {
+    case 0x4007: case 0xE001:  // battery: count, then (id, level | 0x80 when charging)
+      for (int i = 0; len >= 1 && i < p[0] && 2 + i * 2 < len; i++) {
+        BYTE id = p[1 + i * 2], v = p[2 + i * 2];
+        int level = v & 0x7F;
+        bool charging = (v & 0x80) != 0;
+        if (id == 2) { gCmf.left = level; gCmf.leftCharging = charging; }
+        if (id == 3) { gCmf.right = level; gCmf.rightCharging = charging; }
+        if (id == 4) { gCmf.box = level; gCmf.boxCharging = charging; }
+      }
+      break;
+    case 0x401E: case 0xE003:  // noise control: 01, mode
+      if (len >= 2) gCmf.anc = p[1] == 0x07 ? CMF_ANC_TRANSPARENCY : p[1] == 0x05 ? CMF_ANC_OFF : p[1] >= 1 && p[1] <= 4 ? CMF_ANC_ON : -1;
+      break;
+    case 0x404F:  // spatial audio: mode, head tracking
+      if (len >= 1) gCmf.spatial = p[0] != 0;
+      break;
+    case 0x404E:  // Ultra Bass: on, level * 2
+      if (len >= 1) gCmf.bass = p[0] == 1;
+      if (len >= 2 && p[1]) gCmf.bassWire = p[1];
+      break;
+    case 0x4041:  // low lag mode: 1 on, 2 off
+      if (len >= 1) gCmf.lag = p[0] == 1;
+      break;
+    default:
+      changed = false;
+  }
+  ReleaseSRWLockExclusive(&gCmfLock);
+  if (changed && gWnd) PostMessageW(gWnd, WM_CMF_CHANGED, 0, 0);
+}
+
+// ---- WinRT StreamSocket, by vtable slot
+
+typedef HRESULT (WINAPI *RoActivateInstanceFn)(HSTRING, void **);
+static RoActivateInstanceFn pCmfActivate;
+static RoGetActivationFactoryFn pCmfFactory;
+static WindowsCreateStringFn pCmfCreateString;
+static WindowsDeleteStringFn pCmfDeleteString;
+
+static const GUID IID_CmfInspectable = { 0xaf86e2e0, 0xb12d, 0x4c6a, { 0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90 } };
+static const GUID IID_CmfStreamSocket = { 0x69a22cf3, 0xfc7b, 0x4857, { 0xaf, 0x38, 0xf6, 0xe7, 0xde, 0x6a, 0x5b, 0x49 } };
+static const GUID IID_CmfHostNameFactory = { 0x458c23ed, 0x712f, 0x4576, { 0xad, 0xf1, 0xc2, 0x0b, 0x2c, 0x64, 0x35, 0x58 } };
+static const GUID IID_CmfClosable = { 0x30d5a829, 0x7fa4, 0x4026, { 0x83, 0xbb, 0xd7, 0x5b, 0xae, 0x4e, 0xa9, 0x9e } };
+static const GUID IID_CmfBuffer = { 0x905a0fe0, 0xbc53, 0x11df, { 0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda } };
+static const GUID IID_CmfBufferByteAccess = { 0x905a0fef, 0xbc53, 0x11df, { 0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda } };
+
+// An IBuffer of our own around a byte array (the WinRT streams read into and write from
+// it), with IBufferByteAccess for the raw bytes. Static: never freed.
+typedef struct CmfBuffer CmfBuffer;
+typedef struct { void **vtbl; CmfBuffer *parent; } CmfByteAccess;
+struct CmfBuffer {
+  void **vtbl;
+  CmfByteAccess access;
+  BYTE data[1024];
+  UINT32 length;
+};
+
+static HRESULT STDMETHODCALLTYPE cbQI(CmfBuffer *b, REFIID iid, void **out) {
+  if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_CmfInspectable) || IsEqualGUID(iid, &IID_CmfBuffer)) { *out = b; return S_OK; }
+  if (IsEqualGUID(iid, &IID_CmfBufferByteAccess)) { *out = &b->access; return S_OK; }
+  *out = NULL;
+  return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE cbAddRef(CmfBuffer *b) { (void)b; return 2; }
+static ULONG STDMETHODCALLTYPE cbRelease(CmfBuffer *b) { (void)b; return 1; }
+static HRESULT STDMETHODCALLTYPE cbGetIids(CmfBuffer *b, ULONG *n, GUID **iids) { (void)b; *n = 0; *iids = NULL; return S_OK; }
+static HRESULT STDMETHODCALLTYPE cbGetClassName(CmfBuffer *b, HSTRING *name) { (void)b; *name = NULL; return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE cbGetTrust(CmfBuffer *b, int *trust) { (void)b; *trust = 0; return S_OK; }
+static HRESULT STDMETHODCALLTYPE cbCapacity(CmfBuffer *b, UINT32 *v) { (void)b; *v = sizeof b->data; return S_OK; }
+static HRESULT STDMETHODCALLTYPE cbGetLength(CmfBuffer *b, UINT32 *v) { *v = b->length; return S_OK; }
+static HRESULT STDMETHODCALLTYPE cbPutLength(CmfBuffer *b, UINT32 v) {
+  if (v > sizeof b->data) return E_INVALIDARG;
+  b->length = v;
+  return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE cbaQI(CmfByteAccess *a, REFIID iid, void **out) { return cbQI(a->parent, iid, out); }
+static ULONG STDMETHODCALLTYPE cbaAddRef(CmfByteAccess *a) { (void)a; return 2; }
+static ULONG STDMETHODCALLTYPE cbaRelease(CmfByteAccess *a) { (void)a; return 1; }
+static HRESULT STDMETHODCALLTYPE cbaBuffer(CmfByteAccess *a, BYTE **out) { *out = a->parent->data; return S_OK; }
+static void *gCbVtbl[9] = { (void *)cbQI, (void *)cbAddRef, (void *)cbRelease, (void *)cbGetIids, (void *)cbGetClassName,
+                            (void *)cbGetTrust, (void *)cbCapacity, (void *)cbGetLength, (void *)cbPutLength };
+static void *gCbaVtbl[4] = { (void *)cbaQI, (void *)cbaAddRef, (void *)cbaRelease, (void *)cbaBuffer };
+static CmfBuffer gCmfReadBuf = { gCbVtbl, { gCbaVtbl, &gCmfReadBuf }, { 0 }, 0 };
+static CmfBuffer gCmfWriteBuf = { gCbVtbl, { gCbaVtbl, &gCmfWriteBuf }, { 0 }, 0 };
+
+typedef HRESULT (STDMETHODCALLTYPE *QIFn)(void *self, REFIID iid, void **out);
+
+// An async operation's status: 0 running, 1 completed, 2 canceled, 3 error.
+static int cmfAsyncStatus(void *op, HRESULT *error) {
+  void *info = NULL;
+  INT32 status = 3;
+  if (SUCCEEDED(((QIFn)VT(op, 0))(op, &IID_AsyncInfo, &info))) {
+    ((GetI32Fn)VT(info, 7))(info, &status);
+    if (status == 3 && error) ((GetI32Fn)VT(info, 8))(info, (INT32 *)error);
+    RELEASE(info);
+  }
+  return status;
+}
+
+static void cmfAsyncCancel(void *op) {
+  void *info = NULL;
+  if (SUCCEEDED(((QIFn)VT(op, 0))(op, &IID_AsyncInfo, &info))) {
+    ((HRESULT (STDMETHODCALLTYPE *)(void *))VT(info, 9))(info);  // Cancel
+    RELEASE(info);
+  }
+}
+
+// Waits for an async operation: true if it completed.
+static bool cmfAsyncWait(void *op, int ms) {
+  HRESULT error = 0;
+  int status = 0;
+  for (int t = 0; (status = cmfAsyncStatus(op, &error)) == 0 && t < ms; t += 20) Sleep(20);
+  if (status == 0) cmfAsyncCancel(op);
+  if (status == 3) LOG("CMF Buds: error 0x%08lx\n", (unsigned long)error);
+  return status == 1;
+}
+
+static bool cmfWinrtLoad(void) {
+  static int loaded;  // 1 yes, -1 no
+  if (loaded) return loaded > 0;
+  HMODULE combase = LoadLibraryW(L"combase.dll");
+  RoInitializeFn init = combase ? (RoInitializeFn)(void *)GetProcAddress(combase, "RoInitialize") : NULL;
+  if (combase) {
+    pCmfActivate = (RoActivateInstanceFn)(void *)GetProcAddress(combase, "RoActivateInstance");
+    pCmfFactory = (RoGetActivationFactoryFn)(void *)GetProcAddress(combase, "RoGetActivationFactory");
+    pCmfCreateString = (WindowsCreateStringFn)(void *)GetProcAddress(combase, "WindowsCreateString");
+    pCmfDeleteString = (WindowsDeleteStringFn)(void *)GetProcAddress(combase, "WindowsDeleteString");
+  }
+  loaded = init && pCmfActivate && pCmfFactory && pCmfCreateString && pCmfDeleteString && SUCCEEDED(init(1)) ? 1 : -1;  // 1: multithreaded
+  if (loaded < 0) LOG("CMF Buds: Windows Runtime not available\n");
+  return loaded > 0;
+}
+
+static HSTRING cmfString(const wchar_t *s) {
+  HSTRING h = NULL;
+  pCmfCreateString(s, (UINT32)wcslen(s), &h);
+  return h;
+}
+
+typedef struct { void *socket, *input, *output; } CmfConn;
+
+static void cmfClose(CmfConn *c) {
+  if (c->input) RELEASE(c->input);
+  if (c->output) RELEASE(c->output);
+  if (c->socket) {
+    void *closable = NULL;
+    if (SUCCEEDED(((QIFn)VT(c->socket, 0))(c->socket, &IID_CmfClosable, &closable))) {
+      ((HRESULT (STDMETHODCALLTYPE *)(void *))VT(closable, 6))(closable);  // Close
+      RELEASE(closable);
+    }
+    RELEASE(c->socket);
+  }
+  memset(c, 0, sizeof *c);
+}
+
+static bool cmfConnect(BLUETOOTH_ADDRESS remote, CmfConn *c) {
+  memset(c, 0, sizeof *c);
+  BLUETOOTH_FIND_RADIO_PARAMS rp = { 0 };
+  rp.dwSize = sizeof rp;
+  HANDLE radio = NULL;
+  HBLUETOOTH_RADIO_FIND rf = BluetoothFindFirstRadio(&rp, &radio);
+  if (!rf) return false;
+  BluetoothFindRadioClose(rf);
+  BLUETOOTH_RADIO_INFO ri = { 0 };
+  ri.dwSize = sizeof ri;
+  DWORD got = BluetoothGetRadioInfo(radio, &ri);
+  CloseHandle(radio);
+  if (got != ERROR_SUCCESS) return false;
+  wchar_t local[20], remoteText[20], service[160];
+  const BYTE *l = ri.address.rgBytes, *r = remote.rgBytes;
+  _snwprintf(local, 20, L"%02x:%02x:%02x:%02x:%02x:%02x", l[5], l[4], l[3], l[2], l[1], l[0]);
+  _snwprintf(remoteText, 20, L"%02x:%02x:%02x:%02x:%02x:%02x", r[5], r[4], r[3], r[2], r[1], r[0]);
+  _snwprintf(service, 160, L"Bluetooth#Bluetooth%ls-%ls#RFCOMM:00000000:{aeac4a03-dff5-498f-843a-34487cf133eb}", local, remoteText);
+
+  bool ok = false;
+  void *factory = NULL, *host = NULL, *inspectable = NULL, *action = NULL;
+  HSTRING hostClass = cmfString(L"Windows.Networking.HostName"), hostText = cmfString(remoteText);
+  HSTRING socketClass = cmfString(L"Windows.Networking.Sockets.StreamSocket"), serviceText = cmfString(service);
+  if (SUCCEEDED(pCmfFactory(hostClass, &IID_CmfHostNameFactory, &factory)) &&
+      SUCCEEDED(((HRESULT (STDMETHODCALLTYPE *)(void *, HSTRING, void **))VT(factory, 6))(factory, hostText, &host)) &&  // CreateHostName
+      SUCCEEDED(pCmfActivate(socketClass, &inspectable)) &&
+      SUCCEEDED(((QIFn)VT(inspectable, 0))(inspectable, &IID_CmfStreamSocket, &c->socket)) &&
+      SUCCEEDED(((HRESULT (STDMETHODCALLTYPE *)(void *, void *, HSTRING, void **))VT(c->socket, 11))(c->socket, host, serviceText, &action)) &&  // ConnectAsync
+      cmfAsyncWait(action, 10000) &&
+      SUCCEEDED(((GetPtrFn)VT(c->socket, 8))(c->socket, &c->input)) &&    // InputStream
+      SUCCEEDED(((GetPtrFn)VT(c->socket, 9))(c->socket, &c->output)))     // OutputStream
+    ok = true;
+  if (action) RELEASE(action);
+  if (inspectable) RELEASE(inspectable);
+  if (host) RELEASE(host);
+  if (factory) RELEASE(factory);
+  pCmfDeleteString(hostClass);
+  pCmfDeleteString(hostText);
+  pCmfDeleteString(socketClass);
+  pCmfDeleteString(serviceText);
+  if (!ok) cmfClose(c);
+  return ok;
+}
+
+static void *cmfStartRead(CmfConn *c) {
+  void *op = NULL;
+  gCmfReadBuf.length = 0;
+  if (FAILED(((HRESULT (STDMETHODCALLTYPE *)(void *, void *, UINT32, UINT32, void **))VT(c->input, 6))(
+          c->input, &gCmfReadBuf, sizeof gCmfReadBuf.data, 1 /* partial */, &op)))  // ReadAsync
+    return NULL;
+  return op;
+}
+
+static bool cmfWrite(CmfConn *c, const BYTE *data, int n) {
+  memcpy(gCmfWriteBuf.data, data, n);
+  gCmfWriteBuf.length = (UINT32)n;
+  void *op = NULL;
+  if (FAILED(((HRESULT (STDMETHODCALLTYPE *)(void *, void *, void **))VT(c->output, 6))(c->output, &gCmfWriteBuf, &op)))  // WriteAsync
+    return false;
+  bool ok = cmfAsyncWait(op, 3000);
+  RELEASE(op);
+  return ok;
+}
+
+// The connected CMF earbuds, if any: their Bluetooth address and name.
+static bool cmfFind(BLUETOOTH_ADDRESS *address, wchar_t *name) {
+  BLUETOOTH_DEVICE_SEARCH_PARAMS sp = { 0 };
+  sp.dwSize = sizeof sp;
+  sp.fReturnAuthenticated = sp.fReturnRemembered = sp.fReturnConnected = TRUE;
+  BLUETOOTH_DEVICE_INFO di = { 0 };
+  di.dwSize = sizeof di;
+  HBLUETOOTH_DEVICE_FIND f = BluetoothFindFirstDevice(&sp, &di);
+  bool found = false;
+  if (!f) return false;
+  do {
+    if (di.fConnected && !_wcsnicmp(di.szName, L"CMF Buds", 8)) {
+      *address = di.Address;
+      _snwprintf(name, 64, L"%ls", di.szName);
+      found = true;
+    }
+    di.dwSize = sizeof di;
+  } while (!found && BluetoothFindNextDevice(f, &di));
+  BluetoothFindDeviceClose(f);
+  return found;
+}
+
+// Splits the received bytes into frames.
+static void cmfReceive(const BYTE *data, int n) {
+  static BYTE buf[4096];
+  static int have;
+  if (have + n > (int)sizeof buf) have = 0;
+  memcpy(buf + have, data, n);
+  have += n;
+  int at = 0;
+  while (have - at >= 10) {
+    if (buf[at] != 0x55) { at++; continue; }
+    int len = buf[at + 5] | buf[at + 6] << 8, total = 8 + len + 2;
+    if (len > 1024) { at++; continue; }
+    if (have - at < total) break;
+    USHORT crc = cmfCrc(buf + at, total - 2);
+    if ((buf[at + total - 2] | buf[at + total - 1] << 8) != crc) { at++; continue; }
+    cmfFrame((USHORT)(buf[at + 3] | buf[at + 4] << 8), buf + at + 8, len);
+    at += total;
+  }
+  memmove(buf, buf + at, have - at);
+  have -= at;
+}
+
+static void cmfSetConnected(bool connected, const wchar_t *name) {
+  AcquireSRWLockExclusive(&gCmfLock);
+  memset(&gCmf, 0, sizeof gCmf);
+  gCmf.left = gCmf.right = gCmf.box = gCmf.anc = gCmf.spatial = gCmf.bass = gCmf.lag = -1;
+  gCmf.connected = connected;
+  if (name) _snwprintf(gCmf.name, 64, L"%ls", name);
+  gCmfQueueCount = 0;
+  ReleaseSRWLockExclusive(&gCmfLock);
+  if (gWnd) PostMessageW(gWnd, WM_CMF_CHANGED, 0, 0);
+}
+
+static DWORD WINAPI cmfThread(void *arg) {
+  (void)arg;
+  if (!cmfWinrtLoad()) return 0;
+  cmfSetConnected(false, NULL);
+  for (;;) {
+    WaitForSingleObject(gCmfWake, 60000);  // devices changed, or once a minute
+    BLUETOOTH_ADDRESS address;
+    wchar_t name[64];
+    if (!cmfFind(&address, name)) continue;
+    CmfConn c;
+    if (!cmfConnect(address, &c)) {
+      LOG("CMF Buds: %ls connected, but its control channel didn't open\n", name);
+      continue;
+    }
+    LOG("CMF Buds: connected to %ls\n", name);
+    cmfSetConnected(true, name);
+    cmfQueryAll();
+    void *read = cmfStartRead(&c);
+    DWORD lastBattery = GetTickCount();
+    while (read) {
+      WaitForSingleObject(gCmfWake, 100);
+      for (;;) {  // send what's queued
+        BYTE f[32];
+        int n = 0;
+        AcquireSRWLockExclusive(&gCmfLock);
+        if (gCmfQueueCount) {
+          n = gCmfQueueLen[0];
+          memcpy(f, gCmfQueue[0], n);
+          gCmfQueueCount--;
+          memmove(gCmfQueue, gCmfQueue + 1, sizeof gCmfQueue[0] * gCmfQueueCount);
+          memmove(gCmfQueueLen, gCmfQueueLen + 1, sizeof gCmfQueueLen[0] * gCmfQueueCount);
+        }
+        ReleaseSRWLockExclusive(&gCmfLock);
+        if (!n) break;
+        if (!cmfWrite(&c, f, n)) { LOG("CMF Buds: couldn't send\n"); break; }
+      }
+      HRESULT error = 0;
+      int status = cmfAsyncStatus(read, &error);
+      if (status == 1) {
+        if (gCmfReadBuf.length) cmfReceive(gCmfReadBuf.data, (int)gCmfReadBuf.length);
+        bool closed = gCmfReadBuf.length == 0;  // the other end closed it
+        RELEASE(read);
+        read = closed ? NULL : cmfStartRead(&c);
+      } else if (status != 0) {
+        RELEASE(read);
+        read = NULL;
+      }
+      if (GetTickCount() - lastBattery > 60000) { lastBattery = GetTickCount(); cmfQuery(0xC007); }
+    }
+    cmfClose(&c);
+    LOG("CMF Buds: disconnected\n");
+    cmfSetConnected(false, NULL);
+  }
+  return 0;
+}
+
+static void cmfUpdate(void) {  // at startup
+  if (gCmfWake) return;
+  gCmfWake = CreateEventW(NULL, FALSE, TRUE, NULL);  // signaled: look right away
+  HANDLE t = CreateThread(NULL, 0, cmfThread, NULL, 0, NULL);
+  if (t) CloseHandle(t);
+}
+
+static void cmfDevicesChanged(void) { if (gCmfWake) SetEvent(gCmfWake); }
+
+// The tray menu's section (main thread).
+static void cmfMenu(HMENU menu) {
+  CmfState s = cmfState();
+  if (!s.connected) return;
+  wchar_t battery[96];
+  cmfBatteryText(&s, battery, 96);
+  addHeader(menu, s.name);
+  addHeader(menu, battery);
+  addHeader(menu, L"Noise control");
+  addChoice(menu, ID_CMF_ANC + CMF_ANC_ON, s.anc == CMF_ANC_ON, L"Noise cancellation");
+  addChoice(menu, ID_CMF_ANC + CMF_ANC_TRANSPARENCY, s.anc == CMF_ANC_TRANSPARENCY, L"Transparency");
+  addChoice(menu, ID_CMF_ANC + CMF_ANC_OFF, s.anc == CMF_ANC_OFF, L"Off");
+  addToggle(menu, ID_CMF_SPATIAL, s.spatial == 1, L"Spatial audio");
+  addToggle(menu, ID_CMF_BASS, s.bass == 1, L"Ultra Bass");
+  addToggle(menu, ID_CMF_LAG, s.lag == 1, L"Low lag mode");
+  addToggle(menu, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+}
+
+static void cmfMenuCommand(int cmd) {
+  CmfState s = cmfState();
+  if (!s.connected) return;
+  if (cmd >= ID_CMF_ANC && cmd <= ID_CMF_ANC + 2) cmfSetAnc(cmd - ID_CMF_ANC);
+  if (cmd == ID_CMF_SPATIAL) cmfSetSpatial(s.spatial != 1);
+  if (cmd == ID_CMF_BASS) cmfSetBass(s.bass != 1);
+  if (cmd == ID_CMF_LAG) cmfToggleLag();
+}
 // ---------------------------------------------------------------- window plumbing
 
 static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
@@ -5365,7 +5964,6 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
       if (wp == TIMER_RELEASE) { endDrag(); return 0; }
       if (wp == TIMER_SETTINGS) { KillTimer(w, TIMER_SETTINGS); settingsLoad(true); return 0; }
-      if (wp == TIMER_ICONS) { KillTimer(w, TIMER_ICONS); iconsLoad(); return 0; }
       if (wp == TIMER_STEAM_ECO) { steamEcoTimer(); return 0; }
       if (wp == TIMER_GHELPER_UP) { gHelperCatchUp(); return 0; }
       if (wp == TIMER_APPBAR) { KillTimer(w, TIMER_APPBAR); videoUpdate(); return 0; }
@@ -5393,8 +5991,11 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == PBT_APMRESUMEAUTOMATIC) SetTimer(w, TIMER_BTD_WAKE, 3000, NULL);  // the dongle lost power while asleep
       return TRUE;
     case WM_DEVICECHANGE:
-      if (wp == DBT_DEVNODES_CHANGED) SetTimer(w, TIMER_GAMEPADS, 1000, NULL);
+      if (wp == DBT_DEVNODES_CHANGED) { SetTimer(w, TIMER_GAMEPADS, 1000, NULL); cmfDevicesChanged(); }
       return TRUE;
+    case WM_CMF_CHANGED:
+      cmfChanged();
+      return 0;
     case WM_APPBAR_NOTIFY:
       if (wp == ABN_FULLSCREENAPP) videoEvaluate();
       return 0;
@@ -5533,6 +6134,7 @@ static int run(void) {
   btdUpdate();
   plexUpdate();
   mpvUpdate();
+  cmfUpdate();
   titleBarsUpdate();  // the first settingsLoad ran before there was a window, and this one
                       // skips the unchanged file: title bars wouldn't be colored until an edit
   settingsWatchStart();
@@ -5560,9 +6162,8 @@ static int run(void) {
   for (bool running = true; running;) {
     HANDLE watch[5];
     DWORD handles = 0;
-    int settingsAt = -1, iconsAt = -1, steamAt = -1, gHelperAt = -1;
+    int settingsAt = -1, steamAt = -1, gHelperAt = -1;
     if (gSettingsWatch != INVALID_HANDLE_VALUE) { settingsAt = handles; watch[handles++] = gSettingsWatch; }
-    if (gIconWatch != INVALID_HANDLE_VALUE) { iconsAt = handles; watch[handles++] = gIconWatch; }
     if (gSteamKeyEvent) { steamAt = handles; watch[handles++] = gSteamKeyEvent; }
     if (gGHelperProcess) { gHelperAt = handles; watch[handles++] = gGHelperProcess; }
     int localAt = -1;
@@ -5584,11 +6185,6 @@ static int run(void) {
     }
     if (steamAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)steamAt) {  // Steam's registry key: a game started or ended?
       steamKeyChanged();
-      continue;
-    }
-    if (iconsAt >= 0 && r == WAIT_OBJECT_0 + (DWORD)iconsAt) {  // an icon was added, changed or removed
-      SetTimer(gWnd, TIMER_ICONS, 300, NULL);
-      FindNextChangeNotification(gIconWatch);
       continue;
     }
     while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {

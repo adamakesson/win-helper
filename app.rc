@@ -4,6 +4,7 @@
 1 ICON "app.ico"
 2 ICON "tray-dark.ico"
 3 ICON "tray-light.ico"
+201 ICON "plex.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION APP_VERSION_NUM
