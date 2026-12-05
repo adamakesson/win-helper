@@ -1485,8 +1485,9 @@ static bool plexInstalled(void) {  // the Plex app (or Plex HTPC) or Plex Media 
 // Menu items: a header (dimmed text), an on/off item, and a choice (with a dot when chosen).
 static void addHeader(HMENU menu, const wchar_t *text) { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text); }
 
-// The label above a set of choices ("Mode:"): normal text, does nothing when clicked.
-static void addChoiceLabel(HMENU menu, const wchar_t *text) { AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, text); }
+// The label above a set of choices ("Mode:"): normal text, so an ordinary item (a disabled
+// one is dimmed in themed menus); clicking it only closes the menu (command 0).
+static void addChoiceLabel(HMENU menu, const wchar_t *text) { AppendMenuW(menu, MF_STRING, 0, text); }
 
 static void addToggle(HMENU menu, UINT id, bool on, const wchar_t *text) {
   AppendMenuW(menu, MF_STRING | (on ? MF_CHECKED : 0), id, text);
