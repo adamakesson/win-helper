@@ -5636,8 +5636,12 @@ static HICON makeAudioIcon(int level) {
   }
   DWORD *px = calloc((size_t)size * size, sizeof *px);  // BGRA, top row first
   if (!px) return NULL;
-  // The headphones, at about three quarters of the size, centered at the top.
-  int hs = size * 78 / 100;
+  // The battery bar's rows at the bottom; the headphones as big as fits above it, with one
+  // empty row between (the glyph's own top margin may be cut off).
+  int h = size >= 20 ? 4 : 3, y0 = size - h;
+  int hs = (y0 - 1) * 100 / 72;
+  if (hs > size) hs = size;
+  int yoff = (y0 - 1) - hs * 86 / 100 - 1;  // the glyph's cups end at 86% of its height
   HICON small = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(res), IMAGE_ICON, hs, hs, LR_DEFAULTCOLOR);
   ICONINFO ii;
   if (small && GetIconInfo(small, &ii)) {
@@ -5651,8 +5655,11 @@ static HICON makeAudioIcon(int level) {
     bi.bmiHeader.biCompression = BI_RGB;
     HDC dc = GetDC(NULL);
     if (src && GetDIBits(dc, ii.hbmColor, 0, hs, src, &bi, DIB_RGB_COLORS))
-      for (int y = 0; y < hs; y++)
-        for (int x = 0; x < hs; x++) px[y * size + x + (size - hs) / 2] = src[y * hs + x];
+      for (int y = 0; y < hs; y++) {
+        int ty = y + yoff;
+        if (ty < 0 || ty >= y0 - 1) continue;
+        for (int x = 0; x < hs; x++) px[ty * size + x + (size - hs) / 2] = src[y * hs + x];
+      }
     ReleaseDC(NULL, dc);
     free(src);
     DeleteObject(ii.hbmColor);
@@ -5661,7 +5668,7 @@ static HICON makeAudioIcon(int level) {
   if (small) DestroyIcon(small);
   // The battery bar: an outline, filled as far as the level.
   DWORD color = level <= 10 ? 0xFFE81123 : level <= 20 ? 0xFFFFB900 : light ? 0xFF000000 : 0xFFFFFFFF;
-  int h = size >= 20 ? 4 : 3, y0 = size - h, x0 = size / 8, x1 = size - 1 - size / 8;
+  int x0 = size / 8, x1 = size - 1 - size / 8;
   int fill = x0 + (x1 - x0) * level / 100;
   for (int y = y0; y < size; y++)
     for (int x = x0; x <= x1; x++) {
