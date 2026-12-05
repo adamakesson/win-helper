@@ -1529,7 +1529,7 @@ static void showTrayMenu(void) {
     addHeader(menu, L"Three-finger drag");
     addToggle(menu, ID_DRAG, gThreeFingerDrag, L"Enabled");
     if (gThreeFingerDrag) {
-      addHeader(menu, status);  // pointer speed
+      if (learned < LEARN_BINS) addHeader(menu, status);  // pointer speed, until it's all learned
       AppendMenuW(menu, MF_STRING, ID_RELEARN, L"Relearn pointer speed");
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
