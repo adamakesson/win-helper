@@ -326,11 +326,11 @@ Built for Windows 10/11 with a Precision Touchpad.
 
 ## Settings
 
-Tray icon → **Settings** → **Edit settings** opens `%APPDATA%\Win-Helper\settings.yaml`. Changes apply as
+Tray icon → **Settings** → **Edit settings file** opens `%APPDATA%\Win-Helper\settings.yaml`. Changes apply as
 soon as you save; a notification confirms them, or says what's wrong with the file.
 
 Every on/off setting can also be switched from the tray menu's **Settings** submenu, which
-changes just that value in the file (**Edit settings** is there too). The main menu holds
+changes just that value in the file (**Edit settings file** is there too). The main menu holds
 what you switch on the spot and isn't stored: G-Helper's mode and GPU, the BTD 700's mode,
 and the CMF Buds' controls. Both have a section per feature, in the same order as the file;
 sections that don't apply to the PC are left out (three-finger drag without a Precision

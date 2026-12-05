@@ -1591,7 +1591,7 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
-  AppendMenuW(settings, MF_STRING, ID_SETTINGS, L"Edit settings");
+  AppendMenuW(settings, MF_STRING, ID_SETTINGS, L"Edit settings file");
 
   SetForegroundWindow(gWnd);
   int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, 0, gWnd, NULL);
@@ -4663,7 +4663,7 @@ static const char kSecBacklight[] =
   "\n";
 static const char kSecBtd[] =
   "# ======================================================================================\n"
-  "# Sennheiser BTD 700 Bluetooth dongle\n"
+  "# Sennheiser BTD 700\n"
   "# ======================================================================================\n"
   "\n";
 static const char kHelpTop[] =
