@@ -5409,7 +5409,7 @@ static void cleanUpdateDownloads(void) {
 // during Steam games.
 // The protocol, as worked out by others (ear-web, ear-tray, cmfpc): frames
 //   55 60 01 | command (2, LE) | payload length (2, LE) | operation ID | payload | CRC-16/MODBUS (2, LE)
-// A reply has the request's command with the top bit cleared (C007 -> 4007); the buds
+// The buds don't put a CRC on their own frames. A reply has the request's command with the top bit cleared (C007 -> 4007); the buds
 // also send some by themselves when something changes (E001 battery, E003 noise control).
 // Winsock's Bluetooth sockets don't reach this service on some earbuds, so the connection
 // uses WinRT's StreamSocket, as ear-tray does: the service name is built from the two
@@ -5844,12 +5844,12 @@ static void cmfReceive(const BYTE *data, int n) {
   have += n;
   int at = 0;
   while (have - at >= 10) {
-    if (buf[at] != 0x55) { at++; continue; }
+    if (buf[at] != 0x55 || buf[at + 1] != 0x60) { at++; continue; }
     int len = buf[at + 5] | buf[at + 6] << 8, total = 8 + len + 2;
     if (len > 1024) { at++; continue; }
     if (have - at < total) break;
-    USHORT crc = cmfCrc(buf + at, total - 2);
-    if ((buf[at + total - 2] | buf[at + total - 1] << 8) != crc) { LOG("CMF Buds: a reply with a wrong checksum\n"); at++; continue; }
+    // (The buds' own frames end in two bytes that aren't a CRC of the frame, sometimes ff ff:
+    // not checked. Frames sent to them do need the CRC.)
     cmfFrame((USHORT)(buf[at + 3] | buf[at + 4] << 8), buf + at + 8, len);
     at += total;
   }
