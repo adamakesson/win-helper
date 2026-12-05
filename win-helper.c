@@ -1490,7 +1490,9 @@ static void addToggle(HMENU menu, UINT id, bool on, const wchar_t *text) {
 }
 
 static void addChoice(HMENU menu, UINT id, bool chosen, const wchar_t *text) {
-  AppendMenuW(menu, MF_STRING | (chosen ? MF_CHECKED : 0), id, text);
+  wchar_t indented[80];  // indented under their header
+  _snwprintf(indented, 80, L"    %ls", text);
+  AppendMenuW(menu, MF_STRING | (chosen ? MF_CHECKED : 0), id, indented);
   MENUITEMINFOW mi = { 0 };
   mi.cbSize = sizeof mi;
   mi.fMask = MIIM_FTYPE;
