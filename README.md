@@ -4,14 +4,14 @@
 > **This app was written with AI (Claude) for my own private use.**
 >
 > It's shared as-is, with no support, no guarantees and no promise of updates. It's
-> built for one specific laptop setup (a Precision Touchpad and a Swedish keyboard
+> built for one specific computer setup (a Precision Touchpad and a Swedish keyboard
 > layout) and may not work, or may behave unexpectedly, on yours.
 >
 > Win-Helper runs with administrator rights and intercepts your keyboard, mouse and
 > touchpad input. **Read the code before you run it**, and use it entirely at your own
 > risk.
 
-Small Windows background app with a set of tweaks for a Windows laptop:
+Small Windows background app with a set of tweaks for a Windows computer:
 
 - **Three-finger drag** on Precision Touchpads: put three fingers down and move to drag
   windows or select text, as if holding the left button.
@@ -124,7 +124,7 @@ keyRemaps:
 On ASUS laptops with [G-Helper](https://github.com/seerge/g-helper) running, Steam changes
 G-Helper's modes:
 
-- **GPU:** while the laptop runs on its power brick, opening a Steam window (library,
+- **GPU:** while the computer runs on its power brick, opening a Steam window (library,
   store, Big Picture) turns the GPU on (G-Helper's Standard mode) if it's in Eco, so it's
   ready before you start a game. Plugging the brick in with Steam open turns it on too.
   When Steam's windows are closed (or closed to the tray), or you unplug or switch to a
@@ -281,7 +281,7 @@ sennheiserBtd700GamingModeForSteamGames: true
 
 ## Nothing/CMF earphones
 
-While Nothing or CMF earbuds or headphones are connected to the laptop (CMF Buds, Buds Pro,
+While Nothing or CMF earbuds or headphones are connected to the computer (CMF Buds, Buds Pro,
 Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the tray menu has a section for them,
 named after the device:
 
