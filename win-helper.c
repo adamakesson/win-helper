@@ -1485,6 +1485,9 @@ static bool plexInstalled(void) {  // the Plex app (or Plex HTPC) or Plex Media 
 // Menu items: a header (dimmed text), an on/off item, and a choice (with a dot when chosen).
 static void addHeader(HMENU menu, const wchar_t *text) { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text); }
 
+// The label above a set of choices ("Mode:"): normal text, does nothing when clicked.
+static void addChoiceLabel(HMENU menu, const wchar_t *text) { AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, text); }
+
 static void addToggle(HMENU menu, UINT id, bool on, const wchar_t *text) {
   AppendMenuW(menu, MF_STRING | (on ? MF_CHECKED : 0), id, text);
 }
@@ -1557,7 +1560,7 @@ static void showTrayMenu(void) {
   if (gBtdPresent) {  // only with the dongle plugged in
     static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
     addHeader(menu, L"BTD 700");
-    addHeader(menu, L"Mode");
+    addChoiceLabel(menu, L"Mode:");
     for (int i = 0; i < 3; i++) addChoice(menu, ID_BTD_MODE + i, i == gBtdDefaultMode, names[i]);
     addToggle(menu, ID_BTDGAMING, gBtdGaming, L"Gaming mode for Steam games");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -2893,7 +2896,7 @@ static void gHelperMenu(HMENU menu) {
     int now = gHelperInt(c, "performance_mode", -1);
     static const int order[5] = { 2, 0, 1, 3, 4 };  // silent, balanced, turbo, custom modes
     static const wchar_t *const names[3] = { L"Balanced", L"Turbo", L"Silent" };
-    addHeader(menu, L"Mode");
+    addChoiceLabel(menu, L"Mode:");
     for (int i = 0; i < 5; i++) {
       int m = order[i];
       wchar_t text[64];
@@ -5958,7 +5961,7 @@ static void cmfMenu(HMENU menu) {
   cmfBatteryText(&s, battery, 96);
   addHeader(menu, s.name);
   addHeader(menu, battery);
-  addHeader(menu, L"Noise control");
+  addChoiceLabel(menu, L"Noise control:");
   addChoice(menu, ID_CMF_ANC + CMF_ANC_ON, s.anc == CMF_ANC_ON, L"Noise cancellation");
   addChoice(menu, ID_CMF_ANC + CMF_ANC_TRANSPARENCY, s.anc == CMF_ANC_TRANSPARENCY, L"Transparency");
   addChoice(menu, ID_CMF_ANC + CMF_ANC_OFF, s.anc == CMF_ANC_OFF, L"Off");
