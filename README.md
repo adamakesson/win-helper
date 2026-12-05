@@ -48,7 +48,7 @@ Small Windows background app with a set of tweaks for a Windows laptop:
   real (some touchpads briefly report several times the real movement when a drag starts
   fast; see `threeFingerDragJumpThreshold` in [Settings](#settings)). None of this limits
   how fast you can drag.
-- Tray icon → **Three-finger drag** turns it on or off (`threeFingerDrag` in
+- Tray icon → **Settings** → **Three-finger drag** → **Enabled** turns it on or off (`threeFingerDrag` in
   [Settings](#settings)). The learned pointer speeds are kept while it's off.
 
 **Credit:** Win-Helper's three-finger drag is inspired by
@@ -65,7 +65,7 @@ and contains none of its code.
   Windows-key shortcuts (Alt+W+E opens File Explorer, Alt+W+Shift+S takes a screenshot).
   The one exception is Alt+W+L: Windows only lets a physical Windows key lock the PC.
 
-Tray icon → **Key remaps** → **Windows keys as Ctrl** turns it off (`windowsKeysAsCtrl`
+Tray icon → **Settings** → **Windows keys as Ctrl** turns it off (`windowsKeysAsCtrl`
 in [Settings](#settings)); the Windows keys and Alt+W then work normally. It's part of
 the key remaps, so it's also off while **Key remaps** is.
 
@@ -85,7 +85,7 @@ Shortcuts that send other keys instead. These are the defaults:
 held, the way AutoHotkey hotkeys do: Ctrl+D doesn't fire for Ctrl+Shift+D. Modifiers that
 aren't part of the keys sent are released for that moment, so Ctrl+D sends a plain Delete.
 
-Tray icon → **Key remaps** turns all of them off and on again, together with
+Tray icon → **Settings** → **Key remaps** → **Enabled** turns all of them off and on again, together with
 [Windows key = Ctrl key](#windows-key--ctrl-key) (`keyRemapsEnabled` in
 [Settings](#settings)). Your remaps stay in the settings file meanwhile.
 
@@ -260,26 +260,25 @@ disconnects (or turns off).
 ## Sennheiser BTD 700
 
 The [Sennheiser BTD 700](https://www.sennheiser-hearing.com/products/btd-700) Bluetooth
-dongle forgets its mode when it loses power. Win-Helper sets it whenever the dongle is
-plugged in, the laptop starts or wakes up, and switches it to **gaming mode** (low
-latency) while a Steam game is running, back to the default mode when the game ends.
+dongle starts in high quality mode whenever it gets power. Win-Helper switches it to
+**gaming mode** (low latency) while a Steam game is running, and back to high quality when
+the game ends.
 
 ```yaml
-btd700DefaultMode: highQuality
 btd700GamingModeForSteamGames: true
 btd700Connection: keep
 ```
 
-- `btd700DefaultMode`: `highQuality` (the best sound, normal latency; the dongle's own
-  default), `gaming` (lower latency, somewhat lower sound quality) or `broadcast`
-  (Auracast, to any number of nearby Auracast headphones or speakers).
 - `btd700GamingModeForSteamGames`: `true` for gaming mode while a Steam game runs,
-  `false` to keep the default mode.
+  `false` to leave the mode alone.
 - `btd700Connection`: `keep` (the dongle decides), `classic` (classic Bluetooth, aptX
   codecs) or `leAudio` (Bluetooth LE Audio, LC3; often lower latency).
-- While the dongle is plugged in, the tray menu has a **BTD 700** section to choose
-  the default mode and turn gaming mode for Steam games on or off (it changes the
-  settings file).
+- While the dongle is plugged in, the tray menu has a **BTD 700** section with its current
+  **Mode** (asked from the dongle): High quality, Gaming (lower latency, somewhat lower
+  sound quality) or Broadcast (Auracast, to any number of nearby Auracast headphones or
+  speakers). A mode chosen there lasts until the next Steam game starts or ends.
+- `btd700Connection` is set again whenever the dongle is plugged in or the laptop starts
+  or wakes up, since the dongle forgets it.
 - If you change the mode with the dongle's button, Win-Helper leaves it until the next
   game starts or ends. Without the dongle, these settings do nothing.
 - Win-Helper talks to the dongle the way Sennheiser's Dongle Control app does. The
@@ -321,17 +320,19 @@ keeps the same channel open (such as Attune) can keep Win-Helper from connecting
    A notification confirms it's running.
 
 If you decline the UAC prompt, Win-Helper runs from where it is, without admin rights, and
-doesn't ask again; tray icon → **Run as administrator** installs it later.
+doesn't ask again; tray icon → **Settings** → **Run as administrator** installs it later.
 
 Built for Windows 10/11 with a Precision Touchpad.
 
 ## Settings
 
-Tray icon → **Edit settings** opens `%APPDATA%\Win-Helper\settings.yaml`. Changes apply as
+Tray icon → **Settings** → **Edit settings** opens `%APPDATA%\Win-Helper\settings.yaml`. Changes apply as
 soon as you save; a notification confirms them, or says what's wrong with the file.
 
-Every on/off setting can also be switched from the tray menu, which changes just that
-value in the file. The menu has a section per feature, in the same order as the file;
+Every on/off setting can also be switched from the tray menu's **Settings** submenu, which
+changes just that value in the file (**Edit settings** is there too). The main menu holds
+what you switch on the spot and isn't stored: G-Helper's mode and GPU, the BTD 700's mode,
+and the CMF Buds' controls. Both have a section per feature, in the same order as the file;
 sections that don't apply to the PC are left out (three-finger drag without a Precision
 Touchpad, keyboard backlight on laptops that aren't ASUS, Plex when neither the Plex app
 nor Plex Media Server is installed, G-Helper when it isn't installed, BTD 700 without the
@@ -358,7 +359,6 @@ plexScanOnFileChanges: true
 steamEnablesGHelperGpu: true
 steamChangesGHelperModes: true
 steamGameModes: {}
-btd700DefaultMode: highQuality
 btd700GamingModeForSteamGames: true
 btd700Connection: keep
 cmfBudsLowLagForSteamGames: true
@@ -389,7 +389,6 @@ your values (comments you added yourself are replaced too).
 | `steamEnablesGHelperGpu` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |
 | `steamChangesGHelperModes` | While G-Helper is running, Steam games get turbo (or their mode in `steamGameModes`), see [G-Helper](#g-helper). `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
-| `btd700DefaultMode` | Sennheiser BTD 700 dongle mode outside Steam games: `highQuality` (default), `gaming` or `broadcast`, see [Sennheiser BTD 700](#sennheiser-btd-700) |
 | `btd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
 | `btd700Connection` | BTD 700 connection type: `keep` (default), `classic` or `leAudio` |
 | `cmfBudsLowLagForSteamGames` | CMF Buds' low lag mode during Steam games, see [CMF Buds 2](#cmf-buds-2). `true` by default |

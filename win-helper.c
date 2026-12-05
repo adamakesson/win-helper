@@ -1430,9 +1430,9 @@ static bool precisionTouchpadPresent(void) {
   return found;
 }
 
-static void btdSetDefaultMode(int mode);
-static int gBtdDefaultMode;  // (defined with the BTD 700 code)
-static bool gBtdPresent;
+static void btdSetNow(int mode);
+static int btdCurrentMode(void);
+static bool gBtdPresent;  // (defined with the BTD 700 code)
 // Settings toggled from the tray menu (defined with their features further down).
 static bool gSteamModes, gSteamGpu, gVideoBacklight, gGamepadBacklight, gBtdGaming, gPlexAudio;
 static volatile bool gPlexScan, gPlexIcon;
@@ -1445,10 +1445,12 @@ static void plexUpdate(void);
 static void mpvUpdate(void);
 static void iconsUpdate(void);
 static void btdApply(bool full);
-static void gHelperMenu(HMENU menu);        // the G-Helper section's mode and GPU items
+static bool gHelperMenu(HMENU menu);        // the G-Helper section (mode and GPU), while it runs
 static void gHelperMenuCommand(int cmd);
-static void cmfMenu(HMENU menu);            // the CMF Buds section, while they're connected
+static bool cmfMenu(HMENU menu);            // the CMF Buds section, while they're connected
 static void cmfMenuCommand(int cmd);
+static bool cmfConnected(void);
+static const wchar_t *cmfName(void);
 static void cmfGameUpdate(void);
 
 // Which tray menu sections apply to this PC.
@@ -1507,7 +1509,7 @@ static void addChoice(HMENU menu, UINT id, bool chosen, const wchar_t *text) {
 static void showTrayMenu(void) {
   POINT p;
   GetCursorPos(&p);
-  HMENU menu = CreatePopupMenu();
+  HMENU menu = CreatePopupMenu(), settings = CreatePopupMenu();
   wchar_t status[96];
   int learned = learnedBins();
   if (learned == 0) _snwprintf(status, 96, L"Pointer speed: learning, move one finger normally");
@@ -1516,69 +1518,85 @@ static void showTrayMenu(void) {
   _snwprintf(title, 48, L"Win-Helper %hs", APP_VERSION_STR);
   wchar_t install[64];
   _snwprintf(install, 64, L"Install Win-Helper %hs", gPendingTag[0] == 'v' ? gPendingTag + 1 : gPendingTag);
+  bool ptp = precisionTouchpadPresent(), asus = asusLaptop(), plex = plexInstalled(), gHelper = gHelperInstalled();
 
+  // The main menu: things to switch now (not stored in settings.yaml), a section per
+  // device or app, only where it applies.
   addHeader(menu, title);
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  addToggle(menu, ID_STARTUP, gRunAtStartup, L"Run at startup");
-  addToggle(menu, ID_ADMIN, gRunAsAdmin, L"Run as administrator");
-  addToggle(menu, ID_AUTOUPDATE, gCheckUpdates, L"Check for updates on start");
+  AppendMenuW(menu, MF_POPUP, (UINT_PTR)settings, L"Settings");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  // A section per feature, in settings.yaml's order; sections that don't apply to this PC
-  // are left out.
-  if (precisionTouchpadPresent()) {
-    addHeader(menu, L"Three-finger drag");
-    addToggle(menu, ID_DRAG, gThreeFingerDrag, L"Enabled");
-    if (gThreeFingerDrag) {
-      if (learned < LEARN_BINS) addHeader(menu, status);  // pointer speed, until it's all learned
-      AppendMenuW(menu, MF_STRING, ID_RELEARN, L"Relearn pointer speed");
-    }
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  }
-  addHeader(menu, L"Key remaps");
-  addToggle(menu, ID_REMAPS, gKeyRemapsOn, L"Enabled");
-  if (gKeyRemapsOn) addToggle(menu, ID_WINCTRL, gWinAsCtrl, L"Windows keys as Ctrl");
-  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  if (asusLaptop()) {
-    addHeader(menu, L"Keyboard backlight");
-    addToggle(menu, ID_VIDEO, gVideoBacklight, L"Off during fullscreen videos");
-    addToggle(menu, ID_GAMEPAD, gGamepadBacklight, L"Off during gamepad games");
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  }
-  if (plexInstalled()) {
-    addHeader(menu, L"Plex");
-    addToggle(menu, ID_PLEXICON, gPlexIcon, L"Custom icon");
-    addToggle(menu, ID_PLEXAUDIO, gPlexAudio, L"Keep audio open while paused");
-    addToggle(menu, ID_PLEXSCAN, gPlexScan, L"Scan libraries on file changes");
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  }
-  if (gHelperInstalled()) {
-    addHeader(menu, L"G-Helper");
-    gHelperMenu(menu);  // Mode and Enable GPU, while G-Helper runs
-    addToggle(menu, ID_STEAM_GPU, gSteamGpu, L"Enable GPU while Steam is open");
-    addToggle(menu, ID_STEAM, gSteamModes, L"Change modes for Steam games");
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  }
+  if (gHelper && gHelperMenu(menu)) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);  // while G-Helper runs
   if (gBtdPresent) {  // only with the dongle plugged in
     static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
+    int now = btdCurrentMode();  // asked from the dongle, -1 if it didn't answer
     addHeader(menu, L"BTD 700");
     addChoiceLabel(menu, L"Mode:");
-    for (int i = 0; i < 3; i++) addChoice(menu, ID_BTD_MODE + i, i == gBtdDefaultMode, names[i]);
-    addToggle(menu, ID_BTDGAMING, gBtdGaming, L"Gaming mode for Steam games");
+    for (int i = 0; i < 3; i++) addChoice(menu, ID_BTD_MODE + i, i == now, names[i]);
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   }
-  cmfMenu(menu);  // ends with a separator when it shows
-  AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit settings");
-  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  if (cmfMenu(menu)) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);  // while the earbuds are connected
   AppendMenuW(menu, MF_STRING | (gUpdateBusy ? MF_GRAYED : 0), ID_UPDATE,
               gPendingTag[0] ? install : gUpdateBusy ? L"Checking for updates..." : L"Check for updates");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, MF_STRING, ID_DEBUG, gDebugOn ? L"Finish debug mode (Esc, saves log to desktop)" : L"Start debug mode");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, MF_STRING, ID_QUIT, L"Quit");
+
+  // The Settings submenu: what settings.yaml holds, in its order.
+  addHeader(settings, L"General");
+  addToggle(settings, ID_STARTUP, gRunAtStartup, L"Run at startup");
+  addToggle(settings, ID_ADMIN, gRunAsAdmin, L"Run as administrator");
+  addToggle(settings, ID_AUTOUPDATE, gCheckUpdates, L"Check for updates on start");
+  AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+  if (ptp) {
+    addHeader(settings, L"Three-finger drag");
+    addToggle(settings, ID_DRAG, gThreeFingerDrag, L"Enabled");
+    if (gThreeFingerDrag) {
+      if (learned < LEARN_BINS) addHeader(settings, status);  // pointer speed, until it's all learned
+      AppendMenuW(settings, MF_STRING, ID_RELEARN, L"Relearn pointer speed");
+    }
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+  }
+  addHeader(settings, L"Key remaps");
+  addToggle(settings, ID_REMAPS, gKeyRemapsOn, L"Enabled");
+  if (gKeyRemapsOn) addToggle(settings, ID_WINCTRL, gWinAsCtrl, L"Windows keys as Ctrl");
+  AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+  if (asus) {
+    addHeader(settings, L"Keyboard backlight");
+    addToggle(settings, ID_VIDEO, gVideoBacklight, L"Off during fullscreen videos");
+    addToggle(settings, ID_GAMEPAD, gGamepadBacklight, L"Off during gamepad games");
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+  }
+  if (plex) {
+    addHeader(settings, L"Plex");
+    addToggle(settings, ID_PLEXICON, gPlexIcon, L"Custom icon");
+    addToggle(settings, ID_PLEXAUDIO, gPlexAudio, L"Keep audio open while paused");
+    addToggle(settings, ID_PLEXSCAN, gPlexScan, L"Scan libraries on file changes");
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+  }
+  if (gHelper) {
+    addHeader(settings, L"G-Helper");
+    addToggle(settings, ID_STEAM_GPU, gSteamGpu, L"Enable GPU while Steam is open");
+    addToggle(settings, ID_STEAM, gSteamModes, L"Change modes for Steam games");
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+  }
+  if (gBtdPresent) {
+    addHeader(settings, L"BTD 700");
+    addToggle(settings, ID_BTDGAMING, gBtdGaming, L"Gaming mode for Steam games");
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+  }
+  if (cmfConnected()) {
+    addHeader(settings, cmfName());
+    addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+  }
+  AppendMenuW(settings, MF_STRING, ID_SETTINGS, L"Edit settings");
+
   SetForegroundWindow(gWnd);
   int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, 0, gWnd, NULL);
   PostMessageW(gWnd, WM_NULL, 0, 0);
-  DestroyMenu(menu);
+  DestroyMenu(menu);  // (and the submenu with it)
   if (cmd == ID_RELEARN) { curveClear(); curveSave(); }
   if (cmd == ID_STARTUP) toggleSetting(&gRunAtStartup);
   if (cmd == ID_ADMIN) toggleSetting(&gRunAsAdmin);
@@ -1586,7 +1604,7 @@ static void showTrayMenu(void) {
     gCheckUpdates = !gCheckUpdates;
     settingsSetBool("checkForUpdatesOnStart", gCheckUpdates);
   }
-  if (cmd >= ID_BTD_MODE && cmd <= ID_BTD_MODE + 2) btdSetDefaultMode(cmd - ID_BTD_MODE);
+  if (cmd >= ID_BTD_MODE && cmd <= ID_BTD_MODE + 2) btdSetNow(cmd - ID_BTD_MODE);
   if (cmd >= ID_GH_FIRST && cmd <= ID_GH_LAST) gHelperMenuCommand(cmd);
   if (cmd >= ID_CMF_FIRST && cmd <= ID_CMF_LAST) cmfMenuCommand(cmd);
   // Setting toggles: applied now and written to settings.yaml (only that value changes).
@@ -2890,10 +2908,13 @@ static void gHelperExited(void) {
 
 // ---- tray menu: G-Helper's modes by hand (main thread), with its hotkeys like the rest
 
-static void gHelperMenu(HMENU menu) {
-  if (!gHelperRunning() && !gHelperFind()) return;
+static bool gHelperMenu(HMENU menu) {
+  if (!gHelperRunning() && !gHelperFind()) return false;
   GHelperConfig *c = malloc(sizeof *c);
+  bool shown = false;
   if (c && gHelperConfigRead(c) && gHelperInt(c, "skip_hotkeys", 0) != 1) {
+    shown = true;
+    addHeader(menu, L"G-Helper");
     int now = gHelperInt(c, "performance_mode", -1);
     static const int order[5] = { 2, 0, 1, 3, 4 };  // silent, balanced, turbo, custom modes
     static const wchar_t *const names[3] = { L"Balanced", L"Turbo", L"Silent" };
@@ -2918,6 +2939,7 @@ static void gHelperMenu(HMENU menu) {
     else addToggle(menu, ID_GH_GPU, gpu == GH_GPU_STANDARD, L"Enable GPU");
   }
   free(c);
+  return shown;
 }
 
 static void gHelperMenuCommand(int cmd) {
@@ -3353,11 +3375,11 @@ static void gamepadUpdate(void) {
 static const char *const kBtdModes[3] = { "highQuality", "gaming", "broadcast" };
 static const char *const kBtdConnections[3] = { "keep", "classic", "leAudio" };
 
-static int gBtdDefaultMode = BTD_MODE_HIGH_QUALITY;   // settings.yaml: btd700DefaultMode
 static bool gBtdGaming = true;                        // settings.yaml: btd700GamingModeForSteamGames
 static int gBtdConnection = BTD_CONNECTION_KEEP;      // settings.yaml: btd700Connection
 static HANDLE gBtdWake;
-static volatile LONG gBtdWanted = -1;                 // the mode to set (-1: nothing to do)
+static volatile LONG gBtdWanted = -1;                 // the mode to set (-1: nothing to do, -2: keep the mode)
+static bool gBtdGameSet;                              // gaming mode was set here for a game
 static volatile LONG gBtdFull;                        // also the connection type (the dongle just appeared)
 static bool gBtdPresent;
 
@@ -3399,21 +3421,24 @@ static HANDLE btdOpen(USHORT *outLen, USHORT *inLen) {
   return found;
 }
 
-// Sends a command and waits (up to a second) for its answer; resp gets it (64 bytes).
-static bool btdCommand(HANDLE h, USHORT outLen, USHORT inLen, BYTE cmd, const BYTE *args, BYTE argLen, BYTE *resp) {
+// Sends a command and waits (up to ms) for its answer; resp gets it (64 bytes).
+static bool btdCommandWait(HANDLE h, USHORT outLen, USHORT inLen, BYTE cmd, const BYTE *args, BYTE argLen, BYTE *resp, DWORD ms) {
+  DWORD deadline = GetTickCount() + ms;
   BYTE out[256] = { 0x34, 0xFE, cmd, argLen };
   if (outLen > sizeof out || argLen > 60) return false;
   memcpy(out + 4, args, argLen);
   OVERLAPPED ov = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
   DWORD done = 0;
   bool ok = WriteFile(h, out, outLen, NULL, &ov) || GetLastError() == ERROR_IO_PENDING;
-  ok = ok && GetOverlappedResultEx(h, &ov, &done, 1000, FALSE);
+  ok = ok && GetOverlappedResultEx(h, &ov, &done, ms, FALSE);
   if (!ok) CancelIoEx(h, &ov);
   for (int tries = 0; ok && tries < 10; tries++) {  // answers; the dongle may send events in between
     BYTE in[256] = { 0 };
     ResetEvent(ov.hEvent);
+    LONG left = (LONG)(deadline - GetTickCount());
+    if (left <= 0) { ok = false; break; }
     if (!ReadFile(h, in, inLen <= sizeof in ? inLen : sizeof in, NULL, &ov) && GetLastError() != ERROR_IO_PENDING) { ok = false; break; }
-    if (!GetOverlappedResultEx(h, &ov, &done, 1000, FALSE)) { CancelIoEx(h, &ov); ok = false; break; }
+    if (!GetOverlappedResultEx(h, &ov, &done, (DWORD)left, FALSE)) { CancelIoEx(h, &ov); ok = false; break; }
     if (done >= 4 && in[0] == 0x34 && in[1] == 0xFF && in[2] == cmd) {
       if (resp) memcpy(resp, in, 64);
       CloseHandle(ov.hEvent);
@@ -3424,13 +3449,28 @@ static bool btdCommand(HANDLE h, USHORT outLen, USHORT inLen, BYTE cmd, const BY
   return false;
 }
 
+static bool btdCommand(HANDLE h, USHORT outLen, USHORT inLen, BYTE cmd, const BYTE *args, BYTE argLen, BYTE *resp) {
+  return btdCommandWait(h, outLen, inLen, cmd, args, argLen, resp, 2000);
+}
+
+// The dongle's mode right now, for the tray menu (-1 if it doesn't answer quickly).
+static int btdCurrentMode(void) {
+  USHORT outLen = 0, inLen = 0;
+  HANDLE h = btdOpen(&outLen, &inLen);
+  if (h == INVALID_HANDLE_VALUE) return -1;
+  BYTE resp[64] = { 0 };
+  int mode = btdCommandWait(h, outLen, inLen, 0x01 /* get audio mode */, NULL, 0, resp, 300) && resp[3] >= 2 ? resp[4] : -1;
+  CloseHandle(h);
+  return mode >= 0 && mode <= 2 ? mode : -1;
+}
+
 static DWORD WINAPI btdThread(void *arg) {
   (void)arg;
   for (;;) {
     WaitForSingleObject(gBtdWake, INFINITE);
     LONG mode = InterlockedExchange(&gBtdWanted, -1);
     bool full = InterlockedExchange(&gBtdFull, 0) != 0;
-    if (mode < 0) continue;
+    if (mode == -1) continue;
     USHORT outLen = 0, inLen = 0;
     HANDLE h = btdOpen(&outLen, &inLen);
     if (h == INVALID_HANDLE_VALUE) { LOG("BTD 700: not found\n"); continue; }
@@ -3443,6 +3483,7 @@ static DWORD WINAPI btdThread(void *arg) {
     // The connection type: from the settings when the dongle just appeared, otherwise as it is.
     int wantTransport = full && gBtdConnection != BTD_CONNECTION_KEEP ? gBtdConnection : transport;
     if (wantTransport < BTD_CONNECTION_CLASSIC || wantTransport > BTD_CONNECTION_LE) wantTransport = BTD_CONNECTION_CLASSIC;
+    if (mode == -2) mode = curMode >= 0 ? curMode : BTD_MODE_HIGH_QUALITY;  // only the connection type
     if (curMode == mode && wantTransport == transport) {
       LOG("BTD 700: already %s\n", kBtdModes[mode]);
     } else {
@@ -3456,10 +3497,20 @@ static DWORD WINAPI btdThread(void *arg) {
   return 0;
 }
 
-// The mode for now: gaming during a Steam game (if wanted), else the default.
+// Gaming during a Steam game (if wanted), back to high quality (the dongle's own default)
+// when the game ends; otherwise the mode is left as it is. full: the dongle just appeared
+// (plugged in, start, wake): also its connection type.
 static void btdApply(bool full) {
   if (!gWnd || !gBtdWake) return;
-  LONG mode = gSteamGame && gBtdGaming ? BTD_MODE_GAMING : gBtdDefaultMode;
+  LONG mode = -2;
+  if (gSteamGame && gBtdGaming) {
+    mode = BTD_MODE_GAMING;
+    gBtdGameSet = true;
+  } else if (gBtdGameSet) {
+    mode = BTD_MODE_HIGH_QUALITY;
+    gBtdGameSet = false;
+  }
+  if (mode == -2 && !(full && (gBtdConnection != BTD_CONNECTION_KEEP))) return;  // nothing to set
   if (full) InterlockedExchange(&gBtdFull, 1);
   InterlockedExchange(&gBtdWanted, mode);
   SetEvent(gBtdWake);
@@ -3467,12 +3518,11 @@ static void btdApply(bool full) {
 
 static void settingsSetValue(const char *name, const char *value);
 
-// Tray menu: a new default mode, written to settings.yaml and set now (a running Steam
-// game keeps gaming mode, if that's on, until it ends).
-static void btdSetDefaultMode(int mode) {
-  gBtdDefaultMode = mode;
-  settingsSetValue("btd700DefaultMode", kBtdModes[mode]);
-  btdApply(false);
+// Tray menu: a mode now (not stored; the next Steam game starting or ending sets it again).
+static void btdSetNow(int mode) {
+  if (!gWnd || !gBtdWake) return;
+  InterlockedExchange(&gBtdWanted, mode);
+  SetEvent(gBtdWake);
 }
 
 // Is the dongle plugged in? (cheap: the device list, not opening it)
@@ -4254,7 +4304,7 @@ static void debugFinish(void) {
 #define FOUND_CMF_WARN 134217728
 #define FOUND_ALL     (FOUND_REMAPS_ON | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | \
                        FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | \
-                       FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_MODE | FOUND_BTD_GAMING | \
+                       FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
                        FOUND_BTD_CONNECTION | FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
@@ -4269,7 +4319,7 @@ typedef struct {
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
   bool keyRemapsOn, winAsCtrl, plexIcon, steamGpu, cmfGameLag;
   int cmfWarn;
-  int btdDefaultMode, btdConnection;
+  int btdConnection;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
   int gameModeCount;
@@ -4451,9 +4501,10 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     } else if (!strcmp(key, "threeFingerDrag")) {
       if (!yamlBool(value, &st->threeFingerDrag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_DRAG;
-    } else if (!strcmp(key, "btd700DefaultMode") || !strcmp(key, "btd700Connection")) {
-      bool isMode = key[6] == 'D';
-      const char *const *names = isMode ? kBtdModes : kBtdConnections;
+    } else if (!strcmp(key, "btd700DefaultMode")) {  // up to 1.58: the dongle starts in high quality by itself
+      st->found |= FOUND_OBSOLETE;
+    } else if (!strcmp(key, "btd700Connection")) {
+      const char *const *names = kBtdConnections;
       int v = -1;
       for (int i = 0; i < 3; i++)
         if (!_stricmp(value, names[i])) v = i;
@@ -4461,8 +4512,8 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
         snprintf(err, errLen, "%s must be %s, %s or %s (line %d)", key, names[0], names[1], names[2], lineNo);
         return false;
       }
-      if (isMode) { st->btdDefaultMode = v; st->found |= FOUND_BTD_MODE; }
-      else { st->btdConnection = v; st->found |= FOUND_BTD_CONNECTION; }
+      st->btdConnection = v;
+      st->found |= FOUND_BTD_CONNECTION;
     } else if (!strcmp(key, "btd700GamingModeForSteamGames")) {
       if (!yamlBool(value, &st->btdGaming)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_BTD_GAMING;
@@ -4717,22 +4768,14 @@ static const char kHelpPlexScan[] =
   "#          library folders are watched, including libraries you add later.\n"
   "#   false  leave it to Plex.\n";
 static const char kHelpBtdMode[] =
-  "# Win-Helper sets these whenever the dongle is plugged in (or the laptop starts or\n"
-  "# wakes up), since the dongle forgets them when it loses power. Without the dongle they\n"
-  "# do nothing.\n"
-  "\n"
-  "# The dongle's mode when no Steam game is running:\n"
-  "#   highQuality  the best sound the headphones support (aptX Lossless or Adaptive, or LC3),\n"
-  "#                with normal Bluetooth latency. The dongle's own default.\n"
-  "#   gaming       lower latency (about 30-100 ms, depending on the headphones), so sound\n"
-  "#                keeps up with the picture in games, at somewhat lower sound quality.\n"
-  "#   broadcast    Auracast: sends the sound to any number of nearby Auracast headphones\n"
-  "#                or speakers at once, instead of to one paired pair of headphones.\n";
+  "# Without the dongle, these do nothing. Its mode can be switched any time from the tray\n"
+  "# menu (BTD 700 > Mode).\n"
+  "\n";
 static const char kHelpBtdGames[] =
   "# The dongle's mode while a Steam game is running:\n"
   "#   true   gaming (low latency), so sound keeps up with the picture. When the game ends,\n"
-  "#          the dongle goes back to btd700DefaultMode.\n"
-  "#   false  btd700DefaultMode, games or not.\n";
+  "#          the dongle goes back to high quality.\n"
+  "#   false  leave the mode alone.\n";
 static const char kHelpBtdConnection[] =
   "# How the dongle connects to the headphones:\n"
   "#   keep     let the dongle decide (its default: the best connection both support).\n"
@@ -4832,9 +4875,8 @@ static void settingsWrite(void) {
     yamlPut(f, gGameNames[i]);
     fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
   }
-  fprintf(f, "\n%s%sbtd700DefaultMode: %s\n\n%sbtd700GamingModeForSteamGames: %s\n\n%sbtd700Connection: %s\n", kSecBtd,
-          kHelpBtdMode, kBtdModes[gBtdDefaultMode], kHelpBtdGames, gBtdGaming ? "true" : "false", kHelpBtdConnection,
-          kBtdConnections[gBtdConnection]);
+  fprintf(f, "\n%s%s%sbtd700GamingModeForSteamGames: %s\n\n%sbtd700Connection: %s\n", kSecBtd, kHelpBtdMode,
+          kHelpBtdGames, gBtdGaming ? "true" : "false", kHelpBtdConnection, kBtdConnections[gBtdConnection]);
   fprintf(f, "\n%s%scmfBudsLowLagForSteamGames: %s\n\n%scmfBudsLowBatteryWarning: %d\n", kSecCmf, kHelpCmfLag,
           gCmfGameLag ? "true" : "false", kHelpCmfWarn, gCmfWarnAt);
   fclose(f);
@@ -5004,8 +5046,7 @@ static void settingsApply(Settings *st, bool userEdit) {
   }
   if (gThreeFingerDrag && !st->threeFingerDrag && gWnd) PostMessageW(gWnd, WM_CANCEL_DRAG, 0, 0);  // turned off mid-drag
   gThreeFingerDrag = st->threeFingerDrag;
-  bool btdChanged = st->btdDefaultMode != gBtdDefaultMode || st->btdGaming != gBtdGaming || st->btdConnection != gBtdConnection;
-  gBtdDefaultMode = st->btdDefaultMode;
+  bool btdChanged = st->btdGaming != gBtdGaming || st->btdConnection != gBtdConnection;
   gBtdGaming = st->btdGaming;
   gBtdConnection = st->btdConnection;
   if (btdChanged && gBtdPresent) btdApply(true);
@@ -5955,9 +5996,18 @@ static void cmfUpdate(void) {  // at startup
 static void cmfDevicesChanged(void) { if (gCmfWake) SetEvent(gCmfWake); }
 
 // The tray menu's section (main thread).
-static void cmfMenu(HMENU menu) {
+static bool cmfConnected(void) { return cmfState().connected; }
+
+static const wchar_t *cmfName(void) {
+  static wchar_t name[64];
   CmfState s = cmfState();
-  if (!s.connected) return;
+  wcscpy(name, s.name);
+  return name;
+}
+
+static bool cmfMenu(HMENU menu) {
+  CmfState s = cmfState();
+  if (!s.connected) return false;
   wchar_t battery[96];
   cmfBatteryText(&s, battery, 96);
   addHeader(menu, s.name);
@@ -5966,8 +6016,7 @@ static void cmfMenu(HMENU menu) {
   addToggle(menu, ID_CMF_SPATIAL, s.spatial == 1, L"Spatial audio");
   addToggle(menu, ID_CMF_BASS, s.bass == 1, L"Ultra Bass");
   addToggle(menu, ID_CMF_LAG, s.lag == 1, L"Low lag mode");
-  addToggle(menu, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
-  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  return true;
 }
 
 static void cmfMenuCommand(int cmd) {
