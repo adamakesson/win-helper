@@ -4830,13 +4830,69 @@ static void markOwnWrite(const wchar_t *path) {
   if (GetFileAttributesExW(path, GetFileExInfoStandard, &a)) gSettingsTime = a.ftLastWriteTime;
 }
 
+// Settings were read from settings.yaml (or set to the defaults for a new one) in this
+// process: only then may the whole file be written from them. A copy of Win-Helper that
+// couldn't read it would otherwise replace it with empty settings.
+static bool gSettingsLoaded;
+
+// settings.yaml is written to settings.yaml.tmp, then put in place in one step, so another
+// copy of Win-Helper (or an editor) never reads a half-written file.
+static FILE *settingsOpenWrite(const wchar_t *path, wchar_t *tmp) {
+  _snwprintf(tmp, MAX_PATH, L"%ls.tmp", path);
+  return _wfopen(tmp, L"wb");
+}
+
+static void settingsCloseWrite(FILE *f, const wchar_t *path, const wchar_t *tmp) {
+  bool ok = !ferror(f);
+  if (fclose(f) != 0) ok = false;
+  if (ok && MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) markOwnWrite(path);
+  else DeleteFileW(tmp);
+}
+
+// Before the whole file is rewritten: a copy in settings-backups (the last 10 are kept).
+static void settingsBackup(const wchar_t *path) {
+  if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return;
+  wchar_t dir[MAX_PATH], copy[MAX_PATH], pattern[MAX_PATH];
+  if (!dataFile(dir, L"settings-backups")) return;
+  CreateDirectoryW(dir, NULL);
+  SYSTEMTIME t;
+  GetLocalTime(&t);
+  _snwprintf(copy, MAX_PATH, L"%ls\\settings %04d-%02d-%02d %02d.%02d.%02d.yaml", dir, t.wYear, t.wMonth, t.wDay, t.wHour,
+             t.wMinute, t.wSecond);
+  CopyFileW(path, copy, FALSE);
+  // Keep the newest 10 (the names sort by date).
+  wchar_t names[64][64];
+  int count = 0;
+  _snwprintf(pattern, MAX_PATH, L"%ls\\settings *.yaml", dir);
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW(pattern, &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  do {
+    if (count < 64 && wcslen(fd.cFileName) < 64) wcscpy(names[count++], fd.cFileName);
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+  for (int i = 0; i < count; i++)
+    for (int j = i + 1; j < count; j++)
+      if (wcscmp(names[j], names[i]) < 0) {
+        wchar_t tmp[64];
+        wcscpy(tmp, names[i]);
+        wcscpy(names[i], names[j]);
+        wcscpy(names[j], tmp);
+      }
+  for (int i = 0; i < count - 10; i++) {
+    _snwprintf(copy, MAX_PATH, L"%ls\\%ls", dir, names[i]);
+    DeleteFileW(copy);
+  }
+}
+
 
 // Writes all current settings to settings.yaml, with the explanation at the top. Used to
 // create the file and to bring a file from an older version up to date.
 static void settingsWrite(void) {
-  wchar_t path[MAX_PATH];
-  if (!settingsPath(path)) return;
-  FILE *f = _wfopen(path, L"wb");
+  wchar_t path[MAX_PATH], tmp[MAX_PATH];
+  if (!gSettingsLoaded || !settingsPath(path)) return;
+  settingsBackup(path);
+  FILE *f = settingsOpenWrite(path, tmp);
   if (!f) return;
   char jump[32];
   snprintf(jump, sizeof jump, gJumpMm == floor(gJumpMm) ? "%.0f" : "%g", gJumpMm);
@@ -4879,8 +4935,7 @@ static void settingsWrite(void) {
           kHelpBtdGames, gBtdGaming ? "true" : "false", kHelpBtdConnection, kBtdConnections[gBtdConnection]);
   fprintf(f, "\n%s%scmfBudsLowLagForSteamGames: %s\n\n%scmfBudsLowBatteryWarning: %d\n", kSecCmf, kHelpCmfLag,
           gCmfGameLag ? "true" : "false", kHelpCmfWarn, gCmfWarnAt);
-  fclose(f);
-  markOwnWrite(path);
+  settingsCloseWrite(f, path, tmp);
 }
 
 // Changes one setting's value in place, keeping the rest of the file (comments, order,
@@ -4893,6 +4948,8 @@ static void settingsSetValue(const char *name, const char *value) {
   size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
   if (f) fclose(f);
   text[n] = 0;
+  if (n == 0) return;  // couldn't read it (or it's empty): don't replace it
+  wchar_t tmp[MAX_PATH];
   size_t nameLen = strlen(name);
   for (char *line = text; line && *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : NULL) {
     if (strncmp(line, name, nameLen) != 0) continue;  // top-level lines start at column 0
@@ -4902,13 +4959,12 @@ static void settingsSetValue(const char *name, const char *value) {
     v++;
     while (*v == ' ' || *v == '\t') v++;
     size_t oldLen = strcspn(v, " \t\r\n#");
-    f = _wfopen(path, L"wb");
+    f = settingsOpenWrite(path, tmp);
     if (!f) return;
     fwrite(text, 1, (size_t)(v - text), f);
     fputs(value, f);
     fputs(v + oldLen, f);
-    fclose(f);
-    markOwnWrite(path);
+    settingsCloseWrite(f, path, tmp);
     return;
   }
   settingsWrite();
@@ -4925,6 +4981,8 @@ static void settingsSetGameMode(const char *game, int mode) {
   size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
   if (f) fclose(f);
   text[n] = 0;
+  if (n == 0) return;  // couldn't read it: don't replace it
+  wchar_t tmp[MAX_PATH];
   // The entry as written: "  Game: mode" (quoted when needed, like yamlPut).
   bool quote = strpbrk(game, ":#'\"[]{},&*!|>%@`") || game[0] == '-' || game[0] == ' ' || !game[0];
   if (quote) {
@@ -4974,13 +5032,12 @@ static void settingsSetGameMode(const char *game, int mode) {
     }
     if (!start) start = end = last;
   }
-  f = _wfopen(path, L"wb");
+  f = settingsOpenWrite(path, tmp);
   if (!f) return;
   fwrite(text, 1, (size_t)(start - text), f);
   fprintf(f, "%s%s\n", newline ? "\n" : "", entry);
   fputs(end, f);
-  fclose(f);
-  markOwnWrite(path);
+  settingsCloseWrite(f, path, tmp);
 }
 
 
@@ -5118,7 +5175,9 @@ static void settingsLoad(bool userEdit) {
   if (!settingsPath(path)) return;
   WIN32_FILE_ATTRIBUTE_DATA a;
   if (!GetFileAttributesExW(path, GetFileExInfoStandard, &a)) {
+    if (GetLastError() != ERROR_FILE_NOT_FOUND) return;  // there, but can't be looked at right now
     settingsDefaults(&st);
+    gSettingsLoaded = true;
     settingsApply(&st, false);  // first run: defaults (written by settingsApply)
     return;
   }
@@ -5126,7 +5185,13 @@ static void settingsLoad(bool userEdit) {
   gSettingsTime = a.ftLastWriteTime;
 
   size_t n = readSmallFile(path, text, sizeof text);
-  if (n == 0 && userEdit) return;  // editors sometimes truncate before writing: wait for the real save
+  if (n == 0 || n < a.nFileSizeLow) {  // couldn't read it all (being written, or locked), or emptied
+    // by an editor before it writes: try again at the next change, or in a moment
+    gSettingsTime.dwLowDateTime = gSettingsTime.dwHighDateTime = 0;
+    if (gWnd) SetTimer(gWnd, TIMER_SETTINGS, 1000, NULL);
+    LOG("settings.yaml couldn't be read (%u of %lu bytes): not applied\n", (unsigned)n, a.nFileSizeLow);
+    return;
+  }
 
   settingsDefaults(&st);
   char err[200];
@@ -5136,6 +5201,7 @@ static void settingsLoad(bool userEdit) {
     if (gWnd) { trayNotify(L"Win-Helper settings not applied", gSettingsError); gSettingsError[0] = 0; }
     return;
   }
+  gSettingsLoaded = true;
   if (!settingsDocsCurrent(text)) {  // explanations from an older version: rewritten, values kept
     LOG("settings: updating the explanations in settings.yaml\n");
     st.found |= FOUND_OBSOLETE;

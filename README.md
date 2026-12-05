@@ -370,6 +370,10 @@ explaining it and its values. When a new
 version of Win-Helper changes those explanations, it updates them in your file and keeps
 your values (comments you added yourself are replaced too).
 
+Before Win-Helper rewrites the whole file, it saves a copy in
+`%APPDATA%\Win-Helper\settings-backups` (the last 10 are kept), so earlier settings can
+always be copied back from there.
+
 | Setting | Meaning |
 |---|---|
 | `runAtStartup` | Start Win-Helper when you log in |
