@@ -195,28 +195,28 @@ Steam also changes G-Helper's modes:
   game that waits until the game has ended. On battery or USB-C power (which usually
   can't keep up with the GPU, on ASUS laptops that report the charger type) the GPU stays
   in Eco. A GPU in Optimized or Ultimate mode is left alone, and so is a GPU you switched
-  yourself meanwhile. `steamEnablesGHelperGpu: false` turns this off.
+  yourself meanwhile. `gHelperEnableGpuWhileSteamOpen: false` turns this off.
 - **Performance mode:** a running Steam game gets **turbo**, or the mode it has in
-  `steamGameModes`. When it ends, the mode you had before comes back.
+  `gHelperSteamGameModes`. When it ends, the mode you had before comes back.
 - **Per-game modes are learned:** switch to another mode (in G-Helper or the tray menu) while a game is running,
-  and that mode is remembered for the game (in `steamGameModes`) and used from then on.
-  `steamRemembersGHelperModes: false` (tray: **Remember mode for Steam games**) stops that;
-  the modes already in `steamGameModes` are still used.
+  and that mode is remembered for the game (in `gHelperSteamGameModes`) and used from then on.
+  `gHelperRememberModesForSteamGames: false` (tray: **Remember mode for Steam games**) stops that;
+  the modes already in `gHelperSteamGameModes` are still used.
 
 ```yaml
-steamEnablesGHelperGpu: true
-steamChangesGHelperModes: true
-steamRemembersGHelperModes: true
-steamGameModes:
+gHelperEnableGpuWhileSteamOpen: true
+gHelperChangeModesForSteamGames: true
+gHelperRememberModesForSteamGames: true
+gHelperSteamGameModes:
   "Total War: SHOGUN 2": balanced
 ```
 
-- `steamGameModes` can also be edited by hand: the game's name in Steam (in quotes if it
+- `gHelperSteamGameModes` can also be edited by hand: the game's name in Steam (in quotes if it
   contains a `:`) or its Steam app ID, then `silent`, `balanced`, `turbo`, `custom1` or
   `custom2`. Delete a line to make that game use turbo again. [Debug mode](#debug-mode) logs
   each game's name and ID when it starts. (Version 1.33's `balancedModeGames` is converted
   to `balanced` entries here.)
-- `steamChangesGHelperModes: false` turns the performance modes for games off. Without G-Helper running, it
+- `gHelperChangeModesForSteamGames: false` turns the performance modes for games off. Without G-Helper running, it
   does nothing. When G-Helper starts (or restarts) while Steam is open or a game is running,
   Win-Helper catches up: GPU on, and the game's mode.
 - How it works: Win-Helper presses G-Helper's own hotkeys (Ctrl+Shift+Alt+F14…F20, or
@@ -352,10 +352,10 @@ plexAppIcon: true
 plexTitleBarColor: "#1C1C1C"
 plexKeepAudioOpenWhilePaused: true
 plexScanOnFileChanges: true
-steamEnablesGHelperGpu: true
-steamChangesGHelperModes: true
-steamRemembersGHelperModes: true
-steamGameModes: {}
+gHelperEnableGpuWhileSteamOpen: true
+gHelperChangeModesForSteamGames: true
+gHelperRememberModesForSteamGames: true
+gHelperSteamGameModes: {}
 btd700GamingModeForSteamGames: true
 cmfBudsLowLagForSteamGames: true
 cmfBudsLowBatteryWarning: 10
@@ -386,10 +386,10 @@ always be copied back from there.
 | `plexTitleBarColor` | Title bar color for the Plex app, see [Plex](#plex). `"#1C1C1C"` by default, `""` for none |
 | `plexKeepAudioOpenWhilePaused` | Keep Plex's audio stream open while paused, so Bluetooth audio stays in sync, see [Bluetooth audio sync](#bluetooth-audio-sync). `true` by default |
 | `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
-| `steamEnablesGHelperGpu` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |
-| `steamChangesGHelperModes` | While G-Helper is running, Steam games get turbo (or their mode in `steamGameModes`), see [G-Helper](#g-helper). `true` by default |
-| `steamRemembersGHelperModes` | Remember a mode you switch to during a Steam game, in `steamGameModes`. `true` by default |
-| `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
+| `gHelperEnableGpuWhileSteamOpen` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |
+| `gHelperChangeModesForSteamGames` | While G-Helper is running, Steam games get turbo (or their mode in `gHelperSteamGameModes`), see [G-Helper](#g-helper). `true` by default |
+| `gHelperRememberModesForSteamGames` | Remember a mode you switch to during a Steam game, in `gHelperSteamGameModes`. `true` by default |
+| `gHelperSteamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
 | `btd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
 | `cmfBudsLowLagForSteamGames` | CMF Buds' low lag mode during Steam games, see [CMF Buds 2](#cmf-buds-2). `true` by default |
 | `cmfBudsLowBatteryWarning` | Notify when an earbud drops to this percentage. `10` by default, `0` for off |

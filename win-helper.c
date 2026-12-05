@@ -1592,9 +1592,9 @@ static void showTrayMenu(void) {
   if (cmd == ID_PLEXICON) { gPlexIcon = !gPlexIcon; settingsSetBool("plexAppIcon", gPlexIcon); iconsUpdate(); }
   if (cmd == ID_PLEXAUDIO) { gPlexAudio = !gPlexAudio; settingsSetBool("plexKeepAudioOpenWhilePaused", gPlexAudio); mpvUpdate(); }
   if (cmd == ID_PLEXSCAN) { gPlexScan = !gPlexScan; settingsSetBool("plexScanOnFileChanges", gPlexScan); plexUpdate(); }
-  if (cmd == ID_STEAM_GPU) { gSteamGpu = !gSteamGpu; settingsSetBool("steamEnablesGHelperGpu", gSteamGpu); steamUpdate(); }
-  if (cmd == ID_STEAM_LEARN) { gSteamLearn = !gSteamLearn; settingsSetBool("steamRemembersGHelperModes", gSteamLearn); }
-  if (cmd == ID_STEAM) { gSteamModes = !gSteamModes; settingsSetBool("steamChangesGHelperModes", gSteamModes); steamUpdate(); }
+  if (cmd == ID_STEAM_GPU) { gSteamGpu = !gSteamGpu; settingsSetBool("gHelperEnableGpuWhileSteamOpen", gSteamGpu); steamUpdate(); }
+  if (cmd == ID_STEAM_LEARN) { gSteamLearn = !gSteamLearn; settingsSetBool("gHelperRememberModesForSteamGames", gSteamLearn); }
+  if (cmd == ID_STEAM) { gSteamModes = !gSteamModes; settingsSetBool("gHelperChangeModesForSteamGames", gSteamModes); steamUpdate(); }
   if (cmd == ID_BTDGAMING) { gBtdGaming = !gBtdGaming; settingsSetBool("btd700GamingModeForSteamGames", gBtdGaming); btdApply(false); }
   if (cmd == ID_CMF_GAMELAG) {
     gCmfGameLag = !gCmfGameLag;
@@ -2401,21 +2401,21 @@ static void iconsUpdate(void) {
 //
 // While G-Helper (the ASUS laptop app) is running, Steam changes its modes, by sending
 // G-Helper's own hotkeys (see its InputDispatcher.cs):
-// - "steamEnablesGHelperGpu": a Steam window opening turns the GPU on (Standard) if it was in Eco, so it's ready
+// - "gHelperEnableGpuWhileSteamOpen": a Steam window opening turns the GPU on (Standard) if it was in Eco, so it's ready
 //   before a game starts, on the power brick; with Steam's windows closed (or on battery or USB-C)
 //   and no game running it goes back to Eco after 5 seconds, if it's still on;
-// - "steamChangesGHelperModes": a running Steam game gets turbo, or its mode in "steamGameModes", and the mode from
+// - "gHelperChangeModesForSteamGames": a running Steam game gets turbo, or its mode in "gHelperSteamGameModes", and the mode from
 //   before comes back when it ends. A mode switched to during a game is remembered for
-//   it in steamGameModes (written into settings.yaml).
+//   it in gHelperSteamGameModes (written into settings.yaml).
 // The current modes come from G-Helper's config.json, which it writes about 2 seconds
 // after a change. Steam's windows come from the window notifications (title bar colors),
 // the running game from Steam's RunningAppID registry value. Nothing is polled.
 
 #define MAX_GAME_MODES 64
-static bool gSteamModes = true;                 // settings.yaml: steamChangesGHelperModes (performance modes)
-static bool gSteamGpu = true;                   // settings.yaml: steamEnablesGHelperGpu
-static bool gSteamLearn = true;                 // settings.yaml: steamRemembersGHelperModes
-static char gGameNames[MAX_GAME_MODES][128];    // settings.yaml: steamGameModes (name or app ID)
+static bool gSteamModes = true;                 // settings.yaml: gHelperChangeModesForSteamGames (performance modes)
+static bool gSteamGpu = true;                   // settings.yaml: gHelperEnableGpuWhileSteamOpen
+static bool gSteamLearn = true;                 // settings.yaml: gHelperRememberModesForSteamGames
+static char gGameNames[MAX_GAME_MODES][128];    // settings.yaml: gHelperSteamGameModes (name or app ID)
 static int gGameModes[MAX_GAME_MODES];          // G-Helper mode for each
 static int gGameModeCount;
 static char gSteamGameKey[128];                 // the running game's name (or app ID)
@@ -2732,7 +2732,7 @@ static bool steamGameName(DWORD id, char *name, size_t len, wchar_t *dir) {
   return false;
 }
 
-// The game's entry in steamGameModes (by name or app ID), or -1.
+// The game's entry in gHelperSteamGameModes (by name or app ID), or -1.
 static int steamGameEntry(DWORD id, const char *name) {
   char idText[16];
   snprintf(idText, sizeof idText, "%lu", id);
@@ -2814,7 +2814,7 @@ static void steamKeyWatch(void) {  // (again) after each change
 // The registry said something changed in Steam's key.
 static void steamKeyChanged(void) {
   steamKeyWatch();
-  steamGameChanged(steamRunningGame());  // its G-Helper part only with steamChangesGHelperModes
+  steamGameChanged(steamRunningGame());  // its G-Helper part only with gHelperChangeModesForSteamGames
 }
 
 static void gHelperCatchUp(void);
@@ -4405,7 +4405,7 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     if (listEntry && inBalanced) {  // balancedModeGames:  - "Total War: SHOGUN 2"
       char name[128];
       if (!yamlScalar(yamlTrim(content + 1), name, sizeof name)) { snprintf(err, errLen, "a quote isn't closed on line %d", lineNo); return false; }
-      if (name[0] && st->gameModeCount < MAX_GAME_MODES) {  // 1.33: becomes balanced in steamGameModes
+      if (name[0] && st->gameModeCount < MAX_GAME_MODES) {  // 1.33: becomes balanced in gHelperSteamGameModes
         snprintf(st->gameNames[st->gameModeCount], 128, "%s", name);
         st->gameModes[st->gameModeCount++] = GH_BALANCED;
       }
@@ -4432,7 +4432,7 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
         snprintf(err, errLen, "the mode for %s must be silent, balanced, turbo, custom1 or custom2 (line %d)", key, lineNo);
         return false;
       }
-      if (st->gameModeCount >= MAX_GAME_MODES) { snprintf(err, errLen, "steamGameModes can have at most %d games (line %d)", MAX_GAME_MODES, lineNo); return false; }
+      if (st->gameModeCount >= MAX_GAME_MODES) { snprintf(err, errLen, "gHelperSteamGameModes can have at most %d games (line %d)", MAX_GAME_MODES, lineNo); return false; }
       snprintf(st->gameNames[st->gameModeCount], 128, "%s", key);
       st->gameModes[st->gameModeCount++] = mode;
       continue;
@@ -4480,26 +4480,33 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       if (key[0] == 't') st->found |= FOUND_OBSOLETE;
       if (!yamlBool(value, &st->videoBacklight)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_VIDEO;
-    } else if (!strcmp(key, "steamChangesGHelperModes")) {
+    } else if (!strcmp(key, "gHelperChangeModesForSteamGames") || !strcmp(key, "steamChangesGHelperModes")) {
+      if (key[0] == 's') st->found |= FOUND_OBSOLETE;  // the names up to 1.66: rewritten with the new ones
       if (!yamlBool(value, &st->steamModes)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_STEAM;
-    } else if (!strcmp(key, "steamGameModes")) {
+    } else if (!strcmp(key, "gHelperSteamGameModes") || !strcmp(key, "steamGameModes")) {
+      if (key[0] == 's') st->found |= FOUND_OBSOLETE;
       if (*value && strcmp(rawValue, "{}") != 0) {
-        snprintf(err, errLen, "steamGameModes (line %d) should be followed by indented lines like  \"Total War: SHOGUN 2\": balanced", lineNo);
+        snprintf(err, errLen, "%s (line %d) should be followed by indented lines like  \"Total War: SHOGUN 2\": balanced", key, lineNo);
         return false;
       }
       st->found |= FOUND_GAMEMODES;
       inGameModes = !*value;
-    } else if (!strcmp(key, "balancedModeGames")) {  // 1.33: converted to steamGameModes
+    } else if (!strcmp(key, "balancedModeGames")) {  // 1.33: converted to gHelperSteamGameModes
       st->found |= FOUND_OBSOLETE;
       inBalanced = !*value;
     } else if (!strcmp(key, "appIconsFolder")) {  // up to 1.49: replaced by built-in icons
       st->found |= FOUND_OBSOLETE;
-    } else if (!strcmp(key, "plexAppIcon") || !strcmp(key, "steamEnablesGHelperGpu") || !strcmp(key, "cmfBudsLowLagForSteamGames")) {
-      bool *flag = key[0] == 'p' ? &st->plexIcon : key[0] == 's' ? &st->steamGpu : &st->cmfGameLag;
+    } else if (!strcmp(key, "plexAppIcon") || !strcmp(key, "cmfBudsLowLagForSteamGames")) {
+      bool *flag = key[0] == 'p' ? &st->plexIcon : &st->cmfGameLag;
       if (!yamlBool(value, flag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
-      st->found |= key[0] == 'p' ? FOUND_PLEX_ICON : key[0] == 's' ? FOUND_STEAM_GPU : FOUND_CMF_LAG;
-    } else if (!strcmp(key, "steamRemembersGHelperModes")) {
+      st->found |= key[0] == 'p' ? FOUND_PLEX_ICON : FOUND_CMF_LAG;
+    } else if (!strcmp(key, "gHelperEnableGpuWhileSteamOpen") || !strcmp(key, "steamEnablesGHelperGpu")) {
+      if (key[0] == 's') st->found |= FOUND_OBSOLETE;
+      if (!yamlBool(value, &st->steamGpu)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_STEAM_GPU;
+    } else if (!strcmp(key, "gHelperRememberModesForSteamGames") || !strcmp(key, "steamRemembersGHelperModes")) {
+      if (key[0] == 's') st->found |= FOUND_OBSOLETE;
       if (!yamlBool(value, &st->steamLearn)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_STEAM_LEARN;
     } else if (!strcmp(key, "cmfBudsLowBatteryWarning")) {
@@ -4663,8 +4670,9 @@ static const char kHelpSteamGpu[] =
   "#   false  leave the GPU alone.\n";
 static const char kHelpSteam[] =
   "# While G-Helper is running and a Steam game is running:\n"
-  "#   true   the game gets turbo (or its mode in steamGameModes), and the mode you had before\n"
-  "#          comes back when it ends. A mode you switch to during the game is kept.\n"
+  "#   true   the game gets turbo (or its mode in gHelperSteamGameModes), and the mode you\n"
+  "#          had before comes back when it ends. A mode you switch to during the game is\n"
+  "#          kept.\n"
   "#   false  leave the performance mode alone.\n";
 static const char kHelpVideo[] =
   "# During fullscreen videos:\n"
@@ -4679,18 +4687,18 @@ static const char kHelpGamepad[] =
   "#          disconnects.\n"
   "#   false  leave the backlight alone.\n";
 static const char kHelpSteamLearn[] =
-  "# Remembering modes for Steam games (while steamChangesGHelperModes is true):\n"
+  "# Remembering modes for Steam games (while gHelperChangeModesForSteamGames is true):\n"
   "#   true   when you switch to another mode while a game is running, that mode is used for\n"
-  "#          the game from then on (Win-Helper writes it into steamGameModes below).\n"
-  "#   false  steamGameModes isn't changed; the modes already in it are still used.\n";
+  "#          the game from then on (Win-Helper writes it into gHelperSteamGameModes).\n"
+  "#   false  gHelperSteamGameModes isn't changed; the modes already in it are still used.\n";
 static const char kHelpGameModes[] =
-  "# G-Helper performance modes for specific Steam games. Win-Helper fills this in by\n"
-  "# itself (see steamRemembersGHelperModes), and you can edit it. One indented line per game:\n"
+  "# G-Helper performance modes for specific Steam games. Win-Helper fills this in by itself\n"
+  "# (see gHelperRememberModesForSteamGames), and you can edit it. One indented line per game:\n"
   "#   the game   its name in Steam (in quotes if it contains a :), or its Steam app ID.\n"
   "#              The debug log shows both when a game starts.\n"
   "#   the mode   silent, balanced, turbo, custom1 or custom2 (G-Helper's custom modes 3 and 4).\n"
   "# Like:\n"
-  "#   steamGameModes:\n"
+  "#   gHelperSteamGameModes:\n"
   "#     \"Total War: SHOGUN 2\": balanced\n"
   "# Games not listed get turbo. {} means none. Delete a line to make that game use turbo again.\n";
 static const char kHelpPlexIcon[] =
@@ -4877,10 +4885,10 @@ static void settingsWrite(void) {
     snprintf(color, sizeof color, "\"#%02X%02X%02X\"", GetRValue(gTbColors[plex]), GetGValue(gTbColors[plex]), GetBValue(gTbColors[plex]));
   fprintf(f, "%s%splexAppIcon: %s\n\n%splexTitleBarColor: %s\n\n%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n",
           kSecPlex, kHelpPlexIcon, gPlexIcon ? "true" : "false", kHelpPlexColor, color, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false");
-  fprintf(f, "\n%s%ssteamEnablesGHelperGpu: %s\n\n%ssteamChangesGHelperModes: %s\n\n%ssteamRemembersGHelperModes: %s\n\n%s",
+  fprintf(f, "\n%s%sgHelperEnableGpuWhileSteamOpen: %s\n\n%sgHelperChangeModesForSteamGames: %s\n\n%sgHelperRememberModesForSteamGames: %s\n\n%s",
           kSecSteam, kHelpSteamGpu, gSteamGpu ? "true" : "false", kHelpSteam, gSteamModes ? "true" : "false", kHelpSteamLearn,
           gSteamLearn ? "true" : "false", kHelpGameModes);
-  fputs(gGameModeCount ? "steamGameModes:\n" : "steamGameModes: {}\n", f);
+  fputs(gGameModeCount ? "gHelperSteamGameModes:\n" : "gHelperSteamGameModes: {}\n", f);
   for (int i = 0; i < gGameModeCount; i++) {
     fputs("  ", f);
     yamlPut(f, gGameNames[i]);
@@ -4927,7 +4935,7 @@ static void settingsSetValue(const char *name, const char *value) {
 
 static void settingsSetBool(const char *name, bool value) { settingsSetValue(name, value ? "true" : "false"); }
 
-// Sets one game's line under steamGameModes, leaving the rest of the file as it is.
+// Sets one game's line under gHelperSteamGameModes, leaving the rest of the file as it is.
 static void settingsSetGameMode(const char *game, int mode) {
   wchar_t path[MAX_PATH];
   if (!settingsPath(path)) return;
@@ -4955,16 +4963,16 @@ static void settingsSetGameMode(const char *game, int mode) {
   snprintf(entry, sizeof entry, "  %s: %s", key, kModeNames[mode]);
   char *section = NULL;
   for (char *l = text; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL)
-    if (!strncmp(l, "steamGameModes:", 15)) { section = l; break; }
+    if (!strncmp(l, "gHelperSteamGameModes:", 22)) { section = l; break; }
   if (!section) { settingsWrite(); return; }
   char *start = NULL, *end = NULL;  // the part of the file to replace
   char *after = strchr(section, '\n');
   after = after ? after + 1 : section + strlen(section);
-  char *v = section + 15;
+  char *v = section + 22;
   while (*v == ' ' || *v == '\t') v++;
   bool newline = false;
-  if (*v == '{') {  // steamGameModes: {}  ->  steamGameModes:\n  Game: mode
-    start = section + 15;
+  if (*v == '{') {  // gHelperSteamGameModes: {}  ->  gHelperSteamGameModes:\n  Game: mode
+    start = section + 22;
     end = after;
     newline = true;
   } else {
