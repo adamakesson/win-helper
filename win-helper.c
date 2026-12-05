@@ -1412,23 +1412,6 @@ static void quit(void) {
   DestroyWindow(gWnd);
 }
 
-// A Precision Touchpad plugged in? (Its HID collection: digitizer page, touchpad usage.)
-static bool precisionTouchpadPresent(void) {
-  UINT count = 0;
-  if (GetRawInputDeviceList(NULL, &count, sizeof(RAWINPUTDEVICELIST)) != 0 || !count) return false;
-  RAWINPUTDEVICELIST *list = malloc(count * sizeof *list);
-  bool found = false;
-  UINT n = list ? GetRawInputDeviceList(list, &count, sizeof *list) : (UINT)-1;
-  for (UINT i = 0; n != (UINT)-1 && i < n && !found; i++) {
-    if (list[i].dwType != RIM_TYPEHID) continue;
-    RID_DEVICE_INFO info = { .cbSize = sizeof info };
-    UINT size = sizeof info;
-    found = GetRawInputDeviceInfoW(list[i].hDevice, RIDI_DEVICEINFO, &info, &size) != (UINT)-1 &&
-            info.hid.usUsagePage == 0x0D && info.hid.usUsage == 0x05;
-  }
-  free(list);
-  return found;
-}
 
 static void btdSetNow(int mode);
 static int btdCurrentMode(void);
@@ -1453,14 +1436,6 @@ static bool cmfConnected(void);
 static const wchar_t *cmfName(void);
 static void cmfGameUpdate(void);
 
-// Which tray menu sections apply to this PC.
-static bool asusLaptop(void) {  // the ASUS ACPI driver (keyboard backlight)
-  HANDLE h = CreateFileW(L"\\\\.\\ATKACPI", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                         OPEN_EXISTING, 0, NULL);
-  if (h == INVALID_HANDLE_VALUE) return false;
-  CloseHandle(h);
-  return true;
-}
 
 static bool gHelperInstalled(void) {  // G-Helper has run on this PC: it has a config.json
   const wchar_t *appData = _wgetenv(L"APPDATA");
@@ -1470,19 +1445,6 @@ static bool gHelperInstalled(void) {  // G-Helper has run on this PC: it has a c
   return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 }
 
-static bool plexInstalled(void) {  // the Plex app (or Plex HTPC) or Plex Media Server
-  const wchar_t *local = _wgetenv(L"LOCALAPPDATA");
-  static const wchar_t *const dirs[] = { L"Plex", L"Plex HTPC", L"Plex Media Server" };
-  for (int i = 0; local && i < 3; i++) {
-    wchar_t path[MAX_PATH];
-    _snwprintf(path, MAX_PATH, L"%ls\\%ls", local, dirs[i]);
-    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return true;
-  }
-  HKEY k;
-  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Plex, Inc.\\Plex Media Server", 0, KEY_READ, &k) != ERROR_SUCCESS) return false;
-  RegCloseKey(k);
-  return true;
-}
 
 // Menu items: a header (dimmed text), an on/off item, and a choice (with a dot when chosen).
 static void addHeader(HMENU menu, const wchar_t *text) { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text); }
@@ -1518,7 +1480,7 @@ static void showTrayMenu(void) {
   _snwprintf(title, 48, L"Win-Helper %hs", APP_VERSION_STR);
   wchar_t install[64];
   _snwprintf(install, 64, L"Install Win-Helper %hs", gPendingTag[0] == 'v' ? gPendingTag + 1 : gPendingTag);
-  bool ptp = precisionTouchpadPresent(), asus = asusLaptop(), plex = plexInstalled(), gHelper = gHelperInstalled();
+  bool gHelper = gHelperInstalled();
 
   // The main menu: things to switch now (not stored in settings.yaml), a section per
   // device or app, only where it applies.
@@ -1549,7 +1511,7 @@ static void showTrayMenu(void) {
   addToggle(settings, ID_ADMIN, gRunAsAdmin, L"Run as administrator");
   addToggle(settings, ID_AUTOUPDATE, gCheckUpdates, L"Check for updates on start");
   AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
-  if (ptp) {
+  {  // the Settings sections always show, so anything can be set before it's there
     addHeader(settings, L"Three-finger drag");
     addToggle(settings, ID_DRAG, gThreeFingerDrag, L"Enabled");
     if (gThreeFingerDrag) {
@@ -1562,20 +1524,20 @@ static void showTrayMenu(void) {
   addToggle(settings, ID_REMAPS, gKeyRemapsOn, L"Enabled");
   if (gKeyRemapsOn) addToggle(settings, ID_WINCTRL, gWinAsCtrl, L"Windows keys as Ctrl");
   AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
-  if (asus) {
+  {
     addHeader(settings, L"Keyboard backlight");
     addToggle(settings, ID_VIDEO, gVideoBacklight, L"Off during fullscreen videos");
     addToggle(settings, ID_GAMEPAD, gGamepadBacklight, L"Off during gamepad games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
-  if (plex) {
+  {
     addHeader(settings, L"Plex");
     addToggle(settings, ID_PLEXICON, gPlexIcon, L"Custom icon");
     addToggle(settings, ID_PLEXAUDIO, gPlexAudio, L"Keep audio open while paused");
     addToggle(settings, ID_PLEXSCAN, gPlexScan, L"Scan libraries on file changes");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
-  if (gHelper) {
+  {
     addHeader(settings, L"G-Helper");
     addToggle(settings, ID_STEAM_GPU, gSteamGpu, L"Enable GPU while Steam is open");
     addToggle(settings, ID_STEAM, gSteamModes, L"Change modes for Steam games");
@@ -1586,8 +1548,8 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_BTDGAMING, gBtdGaming, L"Gaming mode for Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
-  if (cmfConnected()) {
-    addHeader(settings, cmfName());
+  {
+    addHeader(settings, cmfConnected() ? cmfName() : L"CMF Buds 2");
     addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }

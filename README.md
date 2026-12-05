@@ -327,11 +327,9 @@ soon as you save; a notification confirms them, or says what's wrong with the fi
 Every on/off setting can also be switched from the tray menu's **Settings** submenu, which
 changes just that value in the file (**Edit settings file** is there too). The main menu holds
 what you switch on the spot and isn't stored: G-Helper's mode and GPU, the BTD 700's mode,
-and the CMF Buds' controls. Both have a section per feature, in the same order as the file;
-sections that don't apply to the PC are left out (three-finger drag without a Precision
-Touchpad, keyboard backlight on laptops that aren't ASUS, Plex when neither the Plex app
-nor Plex Media Server is installed, G-Helper when it isn't installed, BTD 700 without the
-dongle (its setting always shows in Settings), CMF Buds 2 while they aren't connected). Three-finger drag and key remaps each have
+and the CMF Buds' controls, each shown only while that app or device is there (G-Helper
+running, the dongle plugged in, the earbuds connected). Settings has a section for every
+feature, in the same order as the file, always. Three-finger drag and key remaps each have
 an **Enabled** item; while it's off, the rest of their section is hidden.
 
 ```yaml
