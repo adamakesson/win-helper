@@ -5846,7 +5846,8 @@ static void cmfReceive(const BYTE *data, int n) {
   have += n;
   int at = 0;
   while (have - at >= 10) {
-    if (buf[at] != 0x55 || buf[at + 1] != 0x60) { at++; continue; }
+    // 55 60 01: a reply to a request; 55 20 00: something the buds send by themselves
+    if (buf[at] != 0x55 || (buf[at + 1] != 0x60 && buf[at + 1] != 0x20)) { at++; continue; }
     int len = buf[at + 5] | buf[at + 6] << 8, total = 8 + len + 2;
     if (len > 1024) { at++; continue; }
     if (have - at < total) break;
