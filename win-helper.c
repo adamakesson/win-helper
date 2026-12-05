@@ -5616,6 +5616,7 @@ static void cmfFrame(USHORT command, const BYTE *p, int len) {
       changed = false;
   }
   ReleaseSRWLockExclusive(&gCmfLock);
+  LOG("CMF Buds: reply %04x, %d bytes%s\n", command, len, changed ? "" : " (not used)");
   if (changed && gWnd) PostMessageW(gWnd, WM_CMF_CHANGED, 0, 0);
 }
 
@@ -5833,6 +5834,11 @@ static bool cmfFind(BLUETOOTH_ADDRESS *address, wchar_t *name) {
 static void cmfReceive(const BYTE *data, int n) {
   static BYTE buf[4096];
   static int have;
+  if (gDebugOn) {
+    char hex[3 * 48 + 1] = "";
+    for (int i = 0; i < n && i < 48; i++) snprintf(hex + i * 3, 4, "%02x ", data[i]);
+    LOG("CMF Buds: received %d bytes: %s%s\n", n, hex, n > 48 ? "..." : "");
+  }
   if (have + n > (int)sizeof buf) have = 0;
   memcpy(buf + have, data, n);
   have += n;
@@ -5843,7 +5849,7 @@ static void cmfReceive(const BYTE *data, int n) {
     if (len > 1024) { at++; continue; }
     if (have - at < total) break;
     USHORT crc = cmfCrc(buf + at, total - 2);
-    if ((buf[at + total - 2] | buf[at + total - 1] << 8) != crc) { at++; continue; }
+    if ((buf[at + total - 2] | buf[at + total - 1] << 8) != crc) { LOG("CMF Buds: a reply with a wrong checksum\n"); at++; continue; }
     cmfFrame((USHORT)(buf[at + 3] | buf[at + 4] << 8), buf + at + 8, len);
     at += total;
   }
@@ -5901,8 +5907,22 @@ static DWORD WINAPI cmfThread(void *arg) {
       HRESULT error = 0;
       int status = cmfAsyncStatus(read, &error);
       if (status == 1) {
-        if (gCmfReadBuf.length) cmfReceive(gCmfReadBuf.data, (int)gCmfReadBuf.length);
-        bool closed = gCmfReadBuf.length == 0;  // the other end closed it
+        // The bytes come in the buffer the operation returns, which needn't be ours.
+        void *result = NULL, *access = NULL;
+        UINT32 n = 0;
+        BYTE *bytes = NULL;
+        if (SUCCEEDED(((GetPtrFn)VT(read, 10))(read, &result)) && result) {  // GetResults
+          ((GetU32Fn)VT(result, 7))(result, &n);                              // IBuffer.Length
+          if (n && SUCCEEDED(((QIFn)VT(result, 0))(result, &IID_CmfBufferByteAccess, &access))) {
+            ((HRESULT (STDMETHODCALLTYPE *)(void *, BYTE **))VT(access, 3))(access, &bytes);  // Buffer
+            if (bytes) cmfReceive(bytes, (int)n);
+            RELEASE(access);
+          } else if (n) {
+            LOG("CMF Buds: %u bytes received, but couldn't read them\n", n);
+          }
+          RELEASE(result);
+        }
+        bool closed = n == 0;  // the other end closed it
         RELEASE(read);
         read = closed ? NULL : cmfStartRead(&c);
       } else if (status != 0) {
