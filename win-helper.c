@@ -3358,7 +3358,7 @@ static void gamepadUpdate(void) {
 
 // ---------------------------------------------------------------- Sennheiser BTD 700
 //
-// The dongle's audio mode (high quality, gaming, broadcast) and connection type, set over
+// The dongle's audio mode (high quality, gaming, broadcast), set over
 // its vendor HID interface (VID 3542, PID 3001, usage page FFA2): 64-byte reports, ID
 // 0x34, host commands marked FE, the dongle's answers FF. Protocol details from the
 // btd700ctl project (github.com/sobalap/btd700ctl, which got them from Sennheiser's Dongle
@@ -3373,10 +3373,8 @@ static void gamepadUpdate(void) {
 #define BTD_CONNECTION_CLASSIC 1
 #define BTD_CONNECTION_LE 2
 static const char *const kBtdModes[3] = { "highQuality", "gaming", "broadcast" };
-static const char *const kBtdConnections[3] = { "keep", "classic", "leAudio" };
 
 static bool gBtdGaming = true;                        // settings.yaml: btd700GamingModeForSteamGames
-static int gBtdConnection = BTD_CONNECTION_KEEP;      // settings.yaml: btd700Connection
 static HANDLE gBtdWake;
 static volatile LONG gBtdWanted = -1;                 // the mode to set (-1: nothing to do, -2: keep the mode)
 static bool gBtdGameSet;                              // gaming mode was set here for a game
@@ -3469,7 +3467,7 @@ static DWORD WINAPI btdThread(void *arg) {
   for (;;) {
     WaitForSingleObject(gBtdWake, INFINITE);
     LONG mode = InterlockedExchange(&gBtdWanted, -1);
-    bool full = InterlockedExchange(&gBtdFull, 0) != 0;
+    InterlockedExchange(&gBtdFull, 0);
     if (mode == -1) continue;
     USHORT outLen = 0, inLen = 0;
     HANDLE h = btdOpen(&outLen, &inLen);
@@ -3480,10 +3478,9 @@ static DWORD WINAPI btdThread(void *arg) {
       curMode = resp[4];
       transport = resp[5];
     }
-    // The connection type: from the settings when the dongle just appeared, otherwise as it is.
-    int wantTransport = full && gBtdConnection != BTD_CONNECTION_KEEP ? gBtdConnection : transport;
+    int wantTransport = transport;  // the connection type stays as the dongle has it
     if (wantTransport < BTD_CONNECTION_CLASSIC || wantTransport > BTD_CONNECTION_LE) wantTransport = BTD_CONNECTION_CLASSIC;
-    if (mode == -2) mode = curMode >= 0 ? curMode : BTD_MODE_HIGH_QUALITY;  // only the connection type
+    if (mode == -2) mode = curMode >= 0 ? curMode : BTD_MODE_HIGH_QUALITY;  // (not expected)
     if (curMode == mode && wantTransport == transport) {
       LOG("BTD 700: already %s\n", kBtdModes[mode]);
     } else {
@@ -3499,7 +3496,7 @@ static DWORD WINAPI btdThread(void *arg) {
 
 // Gaming during a Steam game (if wanted), back to high quality (the dongle's own default)
 // when the game ends; otherwise the mode is left as it is. full: the dongle just appeared
-// (plugged in, start, wake): also its connection type.
+// (plugged in, start, wake).
 static void btdApply(bool full) {
   if (!gWnd || !gBtdWake) return;
   LONG mode = -2;
@@ -3510,7 +3507,7 @@ static void btdApply(bool full) {
     mode = BTD_MODE_HIGH_QUALITY;
     gBtdGameSet = false;
   }
-  if (mode == -2 && !(full && (gBtdConnection != BTD_CONNECTION_KEEP))) return;  // nothing to set
+  if (mode == -2) return;  // nothing to set
   if (full) InterlockedExchange(&gBtdFull, 1);
   InterlockedExchange(&gBtdWanted, mode);
   SetEvent(gBtdWake);
@@ -4292,7 +4289,6 @@ static void debugFinish(void) {
 #define FOUND_GAMEPAD 32768
 #define FOUND_BTD_MODE 65536
 #define FOUND_BTD_GAMING 131072
-#define FOUND_BTD_CONNECTION 262144
 #define FOUND_DRAG    524288
 #define FOUND_PLEX_SCAN 1048576
 #define FOUND_PLEX_AUDIO 2097152
@@ -4305,7 +4301,7 @@ static void debugFinish(void) {
 #define FOUND_ALL     (FOUND_REMAPS_ON | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | \
                        FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
-                       FOUND_BTD_CONNECTION | FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO)
+                       FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
@@ -4319,7 +4315,6 @@ typedef struct {
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
   bool keyRemapsOn, winAsCtrl, plexIcon, steamGpu, cmfGameLag;
   int cmfWarn;
-  int btdConnection;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
   int gameModeCount;
@@ -4503,17 +4498,8 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       st->found |= FOUND_DRAG;
     } else if (!strcmp(key, "btd700DefaultMode")) {  // up to 1.58: the dongle starts in high quality by itself
       st->found |= FOUND_OBSOLETE;
-    } else if (!strcmp(key, "btd700Connection")) {
-      const char *const *names = kBtdConnections;
-      int v = -1;
-      for (int i = 0; i < 3; i++)
-        if (!_stricmp(value, names[i])) v = i;
-      if (v < 0) {
-        snprintf(err, errLen, "%s must be %s, %s or %s (line %d)", key, names[0], names[1], names[2], lineNo);
-        return false;
-      }
-      st->btdConnection = v;
-      st->found |= FOUND_BTD_CONNECTION;
+    } else if (!strcmp(key, "btd700Connection")) {  // up to 1.61: the dongle chooses by itself
+      st->found |= FOUND_OBSOLETE;
     } else if (!strcmp(key, "btd700GamingModeForSteamGames")) {
       if (!yamlBool(value, &st->btdGaming)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_BTD_GAMING;
@@ -4768,7 +4754,7 @@ static const char kHelpPlexScan[] =
   "#          library folders are watched, including libraries you add later.\n"
   "#   false  leave it to Plex.\n";
 static const char kHelpBtdMode[] =
-  "# Without the dongle, these do nothing. Its mode can be switched any time from the tray\n"
+  "# Without the dongle, this does nothing. Its mode can be switched any time from the tray\n"
   "# menu (BTD 700 > Mode).\n"
   "\n";
 static const char kHelpBtdGames[] =
@@ -4776,12 +4762,6 @@ static const char kHelpBtdGames[] =
   "#   true   gaming (low latency), so sound keeps up with the picture. When the game ends,\n"
   "#          the dongle goes back to high quality.\n"
   "#   false  leave the mode alone.\n";
-static const char kHelpBtdConnection[] =
-  "# How the dongle connects to the headphones:\n"
-  "#   keep     let the dongle decide (its default: the best connection both support).\n"
-  "#   classic  classic Bluetooth, with the aptX codecs (aptX Lossless, Adaptive and so on).\n"
-  "#   leAudio  Bluetooth LE Audio, with the LC3 codec: often lower latency, for headphones\n"
-  "#            that support it.\n";
 static const char kHelpRemapsOn[] =
   "# Key remaps:\n"
   "#   true   on: windowsKeysAsCtrl and keyRemaps below apply.\n"
@@ -4931,8 +4911,8 @@ static void settingsWrite(void) {
     yamlPut(f, gGameNames[i]);
     fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
   }
-  fprintf(f, "\n%s%s%sbtd700GamingModeForSteamGames: %s\n\n%sbtd700Connection: %s\n", kSecBtd, kHelpBtdMode,
-          kHelpBtdGames, gBtdGaming ? "true" : "false", kHelpBtdConnection, kBtdConnections[gBtdConnection]);
+  fprintf(f, "\n%s%s%sbtd700GamingModeForSteamGames: %s\n", kSecBtd, kHelpBtdMode, kHelpBtdGames,
+          gBtdGaming ? "true" : "false");
   fprintf(f, "\n%s%scmfBudsLowLagForSteamGames: %s\n\n%scmfBudsLowBatteryWarning: %d\n", kSecCmf, kHelpCmfLag,
           gCmfGameLag ? "true" : "false", kHelpCmfWarn, gCmfWarnAt);
   settingsCloseWrite(f, path, tmp);
@@ -5103,10 +5083,9 @@ static void settingsApply(Settings *st, bool userEdit) {
   }
   if (gThreeFingerDrag && !st->threeFingerDrag && gWnd) PostMessageW(gWnd, WM_CANCEL_DRAG, 0, 0);  // turned off mid-drag
   gThreeFingerDrag = st->threeFingerDrag;
-  bool btdChanged = st->btdGaming != gBtdGaming || st->btdConnection != gBtdConnection;
+  bool btdChanged = st->btdGaming != gBtdGaming;
   gBtdGaming = st->btdGaming;
-  gBtdConnection = st->btdConnection;
-  if (btdChanged && gBtdPresent) btdApply(true);
+  if (btdChanged && gBtdPresent) btdApply(false);
   LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
       "threeFingerDragJumpThreshold %.1f, %d title bar colors, %d key remaps, keyRemapsEnabled %d, windowsKeysAsCtrl %d\n",
       gRunAtStartup, gRunAsAdmin, gCheckUpdates, gJumpMm, gTbAppCount, gRemapCount, gKeyRemapsOn, gWinAsCtrl);
@@ -5144,7 +5123,7 @@ static bool settingsDocsCurrent(const char *text) {
   static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpJump, kHelpPlexColor,
                                        kHelpPlexAudio, kHelpPlexScan,
                                        kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
-                                       kHelpBtdGames, kHelpBtdConnection, kHelpRemapsOn, kHelpWinCtrl, kHelpRemaps, kSecGeneral, kSecDrag,
+                                       kHelpBtdGames, kHelpRemapsOn, kHelpWinCtrl, kHelpRemaps, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecSteam, kSecBacklight, kSecBtd,
                                        kSecCmf, kHelpCmfLag, kHelpCmfWarn };
   static char plain[65536];  // without the \r an editor may have added

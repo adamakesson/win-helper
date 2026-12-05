@@ -266,19 +266,14 @@ the game ends.
 
 ```yaml
 btd700GamingModeForSteamGames: true
-btd700Connection: keep
 ```
 
 - `btd700GamingModeForSteamGames`: `true` for gaming mode while a Steam game runs,
   `false` to leave the mode alone.
-- `btd700Connection`: `keep` (the dongle decides), `classic` (classic Bluetooth, aptX
-  codecs) or `leAudio` (Bluetooth LE Audio, LC3; often lower latency).
 - While the dongle is plugged in, the tray menu has a **BTD 700** section with its current
   **Mode** (asked from the dongle): High quality, Gaming (lower latency, somewhat lower
   sound quality) or Broadcast (Auracast, to any number of nearby Auracast headphones or
   speakers). A mode chosen there lasts until the next Steam game starts or ends.
-- `btd700Connection` is set again whenever the dongle is plugged in or the laptop starts
-  or wakes up, since the dongle forgets it.
 - If you change the mode with the dongle's button, Win-Helper leaves it until the next
   game starts or ends. Without the dongle, these settings do nothing.
 - Win-Helper talks to the dongle the way Sennheiser's Dongle Control app does. The
@@ -360,7 +355,6 @@ steamEnablesGHelperGpu: true
 steamChangesGHelperModes: true
 steamGameModes: {}
 btd700GamingModeForSteamGames: true
-btd700Connection: keep
 cmfBudsLowLagForSteamGames: true
 cmfBudsLowBatteryWarning: 10
 ```
@@ -394,7 +388,6 @@ always be copied back from there.
 | `steamChangesGHelperModes` | While G-Helper is running, Steam games get turbo (or their mode in `steamGameModes`), see [G-Helper](#g-helper). `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
 | `btd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
-| `btd700Connection` | BTD 700 connection type: `keep` (default), `classic` or `leAudio` |
 | `cmfBudsLowLagForSteamGames` | CMF Buds' low lag mode during Steam games, see [CMF Buds 2](#cmf-buds-2). `true` by default |
 | `cmfBudsLowBatteryWarning` | Notify when an earbud drops to this percentage. `10` by default, `0` for off |
 
