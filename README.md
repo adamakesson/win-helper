@@ -15,17 +15,15 @@ Small Windows background app with a set of tweaks for a Windows laptop:
 
 - **Three-finger drag** on Precision Touchpads: put three fingers down and move to drag
   windows or select text, as if holding the left button.
-- **Key remaps**: the Windows keys act as Ctrl, and shortcuts that send other keys, which
-  you can change in the settings file (see [Key remaps](#key-remaps)).
-- **Ctrl+click and Alt+click** give a plain right-click, and a three-finger drag started
-  with Ctrl or Alt held is a right-button drag.
+- **Key remaps**: the Windows keys act as Ctrl, Alt+click is a right-click, and shortcuts
+  that send other keys, which you can change in the settings file (see [Key remaps](#key-remaps)).
+- **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on (on the power
+  brick) and games run in turbo (see [G-Helper](#g-helper)).
 - **Plex**: a custom icon and a dark title bar for the Plex app, Bluetooth audio that stays in sync after
   pausing, and library scans as soon as files are added
   (see [Plex](#plex)).
 - **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
   (see [Keyboard backlight](#keyboard-backlight)).
-- **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on (on the power
-  brick) and games run in turbo (see [G-Helper](#g-helper)).
 - **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
   mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 - **CMF Buds 2**: battery levels, noise control, spatial audio, Ultra Bass and low lag mode
@@ -57,7 +55,7 @@ and contains none of its code.
 
 ## Key remaps
 
-Key remaps has two parts, turned on and off together with `keyRemapsEnabled` (tray icon →
+Key remaps has three parts, turned on and off together with `keyRemapsEnabled` (tray icon →
 **Settings** → **Key remaps** → **Enabled**). Your remaps stay in the settings file while
 it's off.
 
@@ -71,6 +69,13 @@ it's off.
   so Alt+W+L doesn't.
 - `keyRemapsWindowsKeysAsCtrl: false` (tray icon → **Settings** → **Windows keys as Ctrl**)
   turns this part off: the Windows keys and Alt+W then work normally.
+
+### Alt+click as right-click
+
+Holding **Alt** while clicking gives apps a plain right-click, and a three-finger drag
+started with Alt held is a right-button drag. `keyRemapsAltClickAsRightClick: false` (tray
+icon → **Settings** → **Alt+click as right-click**) turns this part off. (Ctrl+click, and
+Win+click, which is Ctrl+click, stay as they are.)
 
 ### Shortcuts
 
@@ -113,11 +118,50 @@ keyRemaps:
 - An entry with a mistake is skipped, with a notification saying why; the others still
   work. `keyRemaps: {}` turns them all off.
 
-## Ctrl+click and Alt+click
+## G-Helper
 
-Holding the **physical Ctrl key** or **Alt** while clicking gives apps a plain right-click
-(Win+click stays Ctrl+click). A three-finger drag started with
-Ctrl or Alt held is a right-button drag. This is always on.
+On ASUS laptops with [G-Helper](https://github.com/seerge/g-helper) running, Steam changes
+G-Helper's modes:
+
+- **GPU:** while the laptop runs on its power brick, opening a Steam window (library,
+  store, Big Picture) turns the GPU on (G-Helper's Standard mode) if it's in Eco, so it's
+  ready before you start a game. Plugging the brick in with Steam open turns it on too.
+  When Steam's windows are closed (or closed to the tray), or you unplug or switch to a
+  USB-C charger, and no game is running, it goes back to Eco after 5 seconds; during a
+  game that waits until the game has ended. On battery or USB-C power (which usually
+  can't keep up with the GPU, on ASUS laptops that report the charger type) the GPU stays
+  in Eco. A GPU in Optimized or Ultimate mode is left alone, and so is a GPU you switched
+  yourself meanwhile. `gHelperEnableGpuWhileSteamOpen: false` turns this off.
+- **Performance mode:** a running Steam game gets **turbo**, or the mode it has in
+  `gHelperSteamGameModes`. When it ends, the mode you had before comes back.
+- **Per-game modes are learned:** switch G-Helper to another mode while a game is running,
+  and that mode is remembered for the game (in `gHelperSteamGameModes`) and used from then on.
+  `gHelperRememberModesForSteamGames: false` (tray: **Remember mode for Steam games**) stops that;
+  the modes already in `gHelperSteamGameModes` are still used.
+
+```yaml
+gHelperEnableGpuWhileSteamOpen: true
+gHelperChangeModesForSteamGames: true
+gHelperRememberModesForSteamGames: true
+gHelperSteamGameModes:
+  "Total War: SHOGUN 2": balanced
+```
+
+- `gHelperSteamGameModes` can also be edited by hand: the game's name in Steam (in quotes if it
+  contains a `:`) or its Steam app ID, then `silent`, `balanced`, `turbo`, `custom1` or
+  `custom2`. Delete a line to make that game use turbo again. [Debug mode](#debug-mode) logs
+  each game's name and ID when it starts. (Version 1.33's `balancedModeGames` is converted
+  to `balanced` entries here.)
+- `gHelperChangeModesForSteamGames: false` turns the performance modes for games off. Without G-Helper running, it
+  does nothing. When G-Helper starts (or restarts) while Steam is open or a game is running,
+  Win-Helper catches up: GPU on, and the game's mode.
+- How it works: Win-Helper presses G-Helper's own hotkeys (Ctrl+Shift+Alt+F14…F20, or
+  whatever you've set in G-Helper) and reads the current modes from G-Helper's settings
+  file. It sees Steam's windows and the running game (which Steam records in the
+  registry) as they change, without polling. It doesn't change anything in Steam.
+- If G-Helper's hotkeys are turned off in G-Helper, a notification says so.
+- Starting a game without opening Steam's window (from a desktop shortcut, say) still
+  switches the performance mode, but can't turn the GPU on in time for that launch.
 
 ## Plex
 
@@ -178,51 +222,6 @@ notice (`plexScanOnFileChanges`, on by default).
 - It works for folders on this PC. Changes on a NAS or network share made from another
   computer often aren't reported to Windows at all, so they can't be noticed this way.
 
-## G-Helper
-
-On ASUS laptops with [G-Helper](https://github.com/seerge/g-helper) running, Steam changes
-G-Helper's modes:
-
-- **GPU:** while the laptop runs on its power brick, opening a Steam window (library,
-  store, Big Picture) turns the GPU on (G-Helper's Standard mode) if it's in Eco, so it's
-  ready before you start a game. Plugging the brick in with Steam open turns it on too.
-  When Steam's windows are closed (or closed to the tray), or you unplug or switch to a
-  USB-C charger, and no game is running, it goes back to Eco after 5 seconds; during a
-  game that waits until the game has ended. On battery or USB-C power (which usually
-  can't keep up with the GPU, on ASUS laptops that report the charger type) the GPU stays
-  in Eco. A GPU in Optimized or Ultimate mode is left alone, and so is a GPU you switched
-  yourself meanwhile. `gHelperEnableGpuWhileSteamOpen: false` turns this off.
-- **Performance mode:** a running Steam game gets **turbo**, or the mode it has in
-  `gHelperSteamGameModes`. When it ends, the mode you had before comes back.
-- **Per-game modes are learned:** switch G-Helper to another mode while a game is running,
-  and that mode is remembered for the game (in `gHelperSteamGameModes`) and used from then on.
-  `gHelperRememberModesForSteamGames: false` (tray: **Remember mode for Steam games**) stops that;
-  the modes already in `gHelperSteamGameModes` are still used.
-
-```yaml
-gHelperEnableGpuWhileSteamOpen: true
-gHelperChangeModesForSteamGames: true
-gHelperRememberModesForSteamGames: true
-gHelperSteamGameModes:
-  "Total War: SHOGUN 2": balanced
-```
-
-- `gHelperSteamGameModes` can also be edited by hand: the game's name in Steam (in quotes if it
-  contains a `:`) or its Steam app ID, then `silent`, `balanced`, `turbo`, `custom1` or
-  `custom2`. Delete a line to make that game use turbo again. [Debug mode](#debug-mode) logs
-  each game's name and ID when it starts. (Version 1.33's `balancedModeGames` is converted
-  to `balanced` entries here.)
-- `gHelperChangeModesForSteamGames: false` turns the performance modes for games off. Without G-Helper running, it
-  does nothing. When G-Helper starts (or restarts) while Steam is open or a game is running,
-  Win-Helper catches up: GPU on, and the game's mode.
-- How it works: Win-Helper presses G-Helper's own hotkeys (Ctrl+Shift+Alt+F14…F20, or
-  whatever you've set in G-Helper) and reads the current modes from G-Helper's settings
-  file. It sees Steam's windows and the running game (which Steam records in the
-  registry) as they change, without polling. It doesn't change anything in Steam.
-- If G-Helper's hotkeys are turned off in G-Helper, a notification says so.
-- Starting a game without opening Steam's window (from a desktop shortcut, say) still
-  switches the performance mode, but can't turn the GPU on in time for that launch.
-
 ## Keyboard backlight
 
 On ASUS laptops (TUF and ROG), the keyboard backlight turns off when you don't need it, and
@@ -264,10 +263,10 @@ dongle starts in high quality mode whenever it gets power. Win-Helper switches i
 the game ends.
 
 ```yaml
-btd700GamingModeForSteamGames: true
+sennheiserBtd700GamingModeForSteamGames: true
 ```
 
-- `btd700GamingModeForSteamGames`: `true` for gaming mode while a Steam game runs,
+- `sennheiserBtd700GamingModeForSteamGames`: `true` for gaming mode while a Steam game runs,
   `false` to leave the mode alone.
 - While the dongle is plugged in, the tray menu has a **Sennheiser BTD 700** section with its current
   **Mode** (asked from the dongle): High quality, Gaming (lower latency, somewhat lower
@@ -339,20 +338,21 @@ threeFingerDrag: true
 threeFingerDragJumpThreshold: 0
 keyRemapsEnabled: true
 keyRemapsWindowsKeysAsCtrl: true
+keyRemapsAltClickAsRightClick: true
 keyRemaps:
   Ctrl+D: Delete
   # ... the other key remaps
 keyboardBacklightOffOnFullscreenVideoPlayback: true
 keyboardBacklightOffForGamepadGames: true
-plexAppIcon: true
-plexTitleBarColor: "#1C1C1C"
-plexKeepAudioOpenWhilePaused: true
-plexScanOnFileChanges: true
 gHelperEnableGpuWhileSteamOpen: true
 gHelperChangeModesForSteamGames: true
 gHelperRememberModesForSteamGames: true
 gHelperSteamGameModes: {}
-btd700GamingModeForSteamGames: true
+plexAppIcon: true
+plexTitleBarColor: "#1C1C1C"
+plexKeepAudioOpenWhilePaused: true
+plexScanOnFileChanges: true
+sennheiserBtd700GamingModeForSteamGames: true
 cmfBudsLowLagForSteamGames: true
 cmfBudsLowBatteryWarning: 10
 ```
@@ -373,20 +373,21 @@ always be copied back from there.
 | `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
 | `threeFingerDrag` | Three-finger drag on or off. `true` by default |
 | `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
-| `keyRemapsEnabled` | Key remaps on or off: `keyRemapsWindowsKeysAsCtrl` and `keyRemaps`, see [Key remaps](#key-remaps). `true` by default |
+| `keyRemapsEnabled` | Key remaps on or off: `keyRemapsWindowsKeysAsCtrl`, `keyRemapsAltClickAsRightClick` and `keyRemaps`, see [Key remaps](#key-remaps). `true` by default |
 | `keyRemapsWindowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows keys as Ctrl](#windows-keys-as-ctrl). `true` by default |
+| `keyRemapsAltClickAsRightClick` | Alt+click as a right-click, and a three-finger drag started with Alt as a right-button drag, see [Alt+click as right-click](#altclick-as-right-click). `true` by default |
 | `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
 | `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
 | `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
-| `plexAppIcon` | Win-Helper's Plex icon for the Plex app, see [Custom icon](#custom-icon). `true` by default |
-| `plexTitleBarColor` | Title bar color for the Plex app, see [Plex](#plex). `"#1C1C1C"` by default, `""` for none |
-| `plexKeepAudioOpenWhilePaused` | Keep Plex's audio stream open while paused, so Bluetooth audio stays in sync, see [Bluetooth audio sync](#bluetooth-audio-sync). `true` by default |
-| `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
 | `gHelperEnableGpuWhileSteamOpen` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |
 | `gHelperChangeModesForSteamGames` | While G-Helper is running, Steam games get turbo (or their mode in `gHelperSteamGameModes`), see [G-Helper](#g-helper). `true` by default |
 | `gHelperRememberModesForSteamGames` | Remember a mode you switch to during a Steam game, in `gHelperSteamGameModes`. `true` by default |
 | `gHelperSteamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
-| `btd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
+| `plexAppIcon` | Win-Helper's Plex icon for the Plex app, see [Custom icon](#custom-icon). `true` by default |
+| `plexTitleBarColor` | Title bar color for the Plex app, see [Plex](#plex). `"#1C1C1C"` by default, `""` for none |
+| `plexKeepAudioOpenWhilePaused` | Keep Plex's audio stream open while paused, so Bluetooth audio stays in sync, see [Bluetooth audio sync](#bluetooth-audio-sync). `true` by default |
+| `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
+| `sennheiserBtd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
 | `cmfBudsLowLagForSteamGames` | CMF Buds' low lag mode during Steam games, see [CMF Buds 2](#cmf-buds-2). `true` by default |
 | `cmfBudsLowBatteryWarning` | Notify when an earbud drops to this percentage. `10` by default, `0` for off |
 
