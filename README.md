@@ -200,10 +200,13 @@ Steam also changes G-Helper's modes:
   `steamGameModes`. When it ends, the mode you had before comes back.
 - **Per-game modes are learned:** switch to another mode (in G-Helper or the tray menu) while a game is running,
   and that mode is remembered for the game (in `steamGameModes`) and used from then on.
+  `steamRemembersGHelperModes: false` (tray: **Remember mode for Steam games**) stops that;
+  the modes already in `steamGameModes` are still used.
 
 ```yaml
 steamEnablesGHelperGpu: true
 steamChangesGHelperModes: true
+steamRemembersGHelperModes: true
 steamGameModes:
   "Total War: SHOGUN 2": balanced
 ```
@@ -351,6 +354,7 @@ plexKeepAudioOpenWhilePaused: true
 plexScanOnFileChanges: true
 steamEnablesGHelperGpu: true
 steamChangesGHelperModes: true
+steamRemembersGHelperModes: true
 steamGameModes: {}
 btd700GamingModeForSteamGames: true
 cmfBudsLowLagForSteamGames: true
@@ -384,6 +388,7 @@ always be copied back from there.
 | `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
 | `steamEnablesGHelperGpu` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |
 | `steamChangesGHelperModes` | While G-Helper is running, Steam games get turbo (or their mode in `steamGameModes`), see [G-Helper](#g-helper). `true` by default |
+| `steamRemembersGHelperModes` | Remember a mode you switch to during a Steam game, in `steamGameModes`. `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
 | `btd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
 | `cmfBudsLowLagForSteamGames` | CMF Buds' low lag mode during Steam games, see [CMF Buds 2](#cmf-buds-2). `true` by default |

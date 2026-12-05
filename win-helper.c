@@ -164,6 +164,7 @@ static volatile bool gWinAsCtrl = true;   // settings.yaml: keyRemapsWindowsKeys
 #define ID_BTDGAMING 128
 #define ID_PLEXICON 129
 #define ID_STEAM_GPU 130
+#define ID_STEAM_LEARN 131
 #define ID_GH_FIRST 140
 #define ID_GH_MODE 140   // 140-144: G-Helper's performance modes
 #define ID_GH_GPU 145
@@ -1417,7 +1418,7 @@ static void btdSetNow(int mode);
 static int btdCurrentMode(void);
 static bool gBtdPresent;  // (defined with the BTD 700 code)
 // Settings toggled from the tray menu (defined with their features further down).
-static bool gSteamModes, gSteamGpu, gVideoBacklight, gGamepadBacklight, gBtdGaming, gPlexAudio;
+static bool gSteamModes, gSteamGpu, gSteamLearn, gVideoBacklight, gGamepadBacklight, gBtdGaming, gPlexAudio;
 static volatile bool gPlexScan, gPlexIcon;
 static bool gCmfGameLag;
 static int gCmfWarnAt;
@@ -1541,6 +1542,7 @@ static void showTrayMenu(void) {
     addHeader(settings, L"G-Helper");
     addToggle(settings, ID_STEAM_GPU, gSteamGpu, L"Enable GPU while Steam is open");
     addToggle(settings, ID_STEAM, gSteamModes, L"Change modes for Steam games");
+    addToggle(settings, ID_STEAM_LEARN, gSteamLearn, L"Remember mode for Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {  // always: it can be set before the dongle is plugged in
@@ -1591,6 +1593,7 @@ static void showTrayMenu(void) {
   if (cmd == ID_PLEXAUDIO) { gPlexAudio = !gPlexAudio; settingsSetBool("plexKeepAudioOpenWhilePaused", gPlexAudio); mpvUpdate(); }
   if (cmd == ID_PLEXSCAN) { gPlexScan = !gPlexScan; settingsSetBool("plexScanOnFileChanges", gPlexScan); plexUpdate(); }
   if (cmd == ID_STEAM_GPU) { gSteamGpu = !gSteamGpu; settingsSetBool("steamEnablesGHelperGpu", gSteamGpu); steamUpdate(); }
+  if (cmd == ID_STEAM_LEARN) { gSteamLearn = !gSteamLearn; settingsSetBool("steamRemembersGHelperModes", gSteamLearn); }
   if (cmd == ID_STEAM) { gSteamModes = !gSteamModes; settingsSetBool("steamChangesGHelperModes", gSteamModes); steamUpdate(); }
   if (cmd == ID_BTDGAMING) { gBtdGaming = !gBtdGaming; settingsSetBool("btd700GamingModeForSteamGames", gBtdGaming); btdApply(false); }
   if (cmd == ID_CMF_GAMELAG) {
@@ -2411,6 +2414,7 @@ static void iconsUpdate(void) {
 #define MAX_GAME_MODES 64
 static bool gSteamModes = true;                 // settings.yaml: steamChangesGHelperModes (performance modes)
 static bool gSteamGpu = true;                   // settings.yaml: steamEnablesGHelperGpu
+static bool gSteamLearn = true;                 // settings.yaml: steamRemembersGHelperModes
 static char gGameNames[MAX_GAME_MODES][128];    // settings.yaml: steamGameModes (name or app ID)
 static int gGameModes[MAX_GAME_MODES];          // G-Helper mode for each
 static int gGameModeCount;
@@ -2762,7 +2766,7 @@ static void steamGameChanged(DWORD id) {
     GHelperConfig *c = malloc(sizeof *c);
     if (gPerfSaved >= 0 && c && gHelperReady(c)) {
       int now = gHelperInt(c, "performance_mode", -1);
-      if (now >= 0 && now <= 4 && now != gPerfSet) {  // switched during the game: remember it for the game
+      if (gSteamLearn && now >= 0 && now <= 4 && now != gPerfSet) {  // switched during the game: remember it for the game
         int e = steamGameEntry(before, gSteamGameKey);
         if (e < 0 && gGameModeCount < MAX_GAME_MODES) {
           e = gGameModeCount++;
@@ -4260,7 +4264,8 @@ static void debugFinish(void) {
 #define FOUND_STEAM_GPU 33554432
 #define FOUND_CMF_LAG 67108864
 #define FOUND_CMF_WARN 134217728
-#define FOUND_ALL     (FOUND_REMAPS_ON | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | \
+#define FOUND_STEAM_LEARN 268435456
+#define FOUND_ALL     (FOUND_REMAPS_ON | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | FOUND_STEAM_LEARN | \
                        FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
                        FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO)
@@ -4275,7 +4280,7 @@ typedef struct {
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
-  bool keyRemapsOn, winAsCtrl, plexIcon, steamGpu, cmfGameLag;
+  bool keyRemapsOn, winAsCtrl, plexIcon, steamGpu, steamLearn, cmfGameLag;
   int cmfWarn;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
@@ -4494,6 +4499,9 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       bool *flag = key[0] == 'p' ? &st->plexIcon : key[0] == 's' ? &st->steamGpu : &st->cmfGameLag;
       if (!yamlBool(value, flag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= key[0] == 'p' ? FOUND_PLEX_ICON : key[0] == 's' ? FOUND_STEAM_GPU : FOUND_CMF_LAG;
+    } else if (!strcmp(key, "steamRemembersGHelperModes")) {
+      if (!yamlBool(value, &st->steamLearn)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_STEAM_LEARN;
     } else if (!strcmp(key, "cmfBudsLowBatteryWarning")) {
       char *end;
       long v = strtol(value, &end, 10);
@@ -4656,8 +4664,7 @@ static const char kHelpSteamGpu[] =
 static const char kHelpSteam[] =
   "# While G-Helper is running and a Steam game is running:\n"
   "#   true   the game gets turbo (or its mode in steamGameModes), and the mode you had before\n"
-  "#          comes back when it ends. A mode you switch to during the game is kept, and\n"
-  "#          remembered for that game.\n"
+  "#          comes back when it ends. A mode you switch to during the game is kept.\n"
   "#   false  leave the performance mode alone.\n";
 static const char kHelpVideo[] =
   "# During fullscreen videos:\n"
@@ -4671,10 +4678,14 @@ static const char kHelpGamepad[] =
   "#          on when you switch to another window, the game ends or the gamepad\n"
   "#          disconnects.\n"
   "#   false  leave the backlight alone.\n";
+static const char kHelpSteamLearn[] =
+  "# Remembering modes for Steam games (while steamChangesGHelperModes is true):\n"
+  "#   true   when you switch to another mode while a game is running, that mode is used for\n"
+  "#          the game from then on (Win-Helper writes it into steamGameModes below).\n"
+  "#   false  steamGameModes isn't changed; the modes already in it are still used.\n";
 static const char kHelpGameModes[] =
   "# G-Helper performance modes for specific Steam games. Win-Helper fills this in by\n"
-  "# itself: when you switch G-Helper to another mode while a game is running, that mode is\n"
-  "# used for the game from then on. One indented line per game:\n"
+  "# itself (see steamRemembersGHelperModes), and you can edit it. One indented line per game:\n"
   "#   the game   its name in Steam (in quotes if it contains a :), or its Steam app ID.\n"
   "#              The debug log shows both when a game starts.\n"
   "#   the mode   silent, balanced, turbo, custom1 or custom2 (G-Helper's custom modes 3 and 4).\n"
@@ -4866,8 +4877,9 @@ static void settingsWrite(void) {
     snprintf(color, sizeof color, "\"#%02X%02X%02X\"", GetRValue(gTbColors[plex]), GetGValue(gTbColors[plex]), GetBValue(gTbColors[plex]));
   fprintf(f, "%s%splexAppIcon: %s\n\n%splexTitleBarColor: %s\n\n%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n",
           kSecPlex, kHelpPlexIcon, gPlexIcon ? "true" : "false", kHelpPlexColor, color, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false");
-  fprintf(f, "\n%s%ssteamEnablesGHelperGpu: %s\n\n%ssteamChangesGHelperModes: %s\n\n%s", kSecSteam, kHelpSteamGpu,
-          gSteamGpu ? "true" : "false", kHelpSteam, gSteamModes ? "true" : "false", kHelpGameModes);
+  fprintf(f, "\n%s%ssteamEnablesGHelperGpu: %s\n\n%ssteamChangesGHelperModes: %s\n\n%ssteamRemembersGHelperModes: %s\n\n%s",
+          kSecSteam, kHelpSteamGpu, gSteamGpu ? "true" : "false", kHelpSteam, gSteamModes ? "true" : "false", kHelpSteamLearn,
+          gSteamLearn ? "true" : "false", kHelpGameModes);
   fputs(gGameModeCount ? "steamGameModes:\n" : "steamGameModes: {}\n", f);
   for (int i = 0; i < gGameModeCount; i++) {
     fputs("  ", f);
@@ -5023,6 +5035,7 @@ static void settingsApply(Settings *st, bool userEdit) {
   }
   bool steamChanged = st->steamModes != gSteamModes || st->steamGpu != gSteamGpu;
   gSteamGpu = st->steamGpu;
+  gSteamLearn = st->steamLearn;
   for (int i = 0; i < st->gameModeCount; i++) {
     memcpy(gGameNames[i], st->gameNames[i], 128);
     gGameModes[i] = st->gameModes[i];
@@ -5072,7 +5085,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->keyRemapsOn = st->winAsCtrl = st->plexIcon = st->steamGpu = st->cmfGameLag = true;
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->keyRemapsOn = st->winAsCtrl = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = true;
   st->cmfWarn = 10;  // for anything the file leaves out
   st->tbAppCount = 1;  // plexTitleBarColor: "#1C1C1C"
   snprintf(st->tbApps[0], 64, "Plex.exe");
@@ -5085,7 +5098,7 @@ static void settingsDefaults(Settings *st) {
 static bool settingsDocsCurrent(const char *text) {
   static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpJump, kHelpPlexColor,
                                        kHelpPlexAudio, kHelpPlexScan,
-                                       kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
+                                       kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
                                        kHelpBtdGames, kHelpRemapsOn, kHelpWinCtrl, kHelpRemaps, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecSteam, kSecBacklight, kSecBtd,
                                        kSecCmf, kHelpCmfLag, kHelpCmfWarn };
