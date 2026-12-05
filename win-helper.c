@@ -165,10 +165,6 @@ static volatile bool gWinAsCtrl = true;   // settings.yaml: keyRemapsWindowsKeys
 #define ID_PLEXICON 129
 #define ID_STEAM_GPU 130
 #define ID_STEAM_LEARN 131
-#define ID_GH_FIRST 140
-#define ID_GH_MODE 140   // 140-144: G-Helper's performance modes
-#define ID_GH_GPU 145
-#define ID_GH_LAST 145
 #define ID_CMF_FIRST 150
 #define ID_CMF_ANC 150   // 150-152: noise control
 #define ID_CMF_SPATIAL 153
@@ -1429,8 +1425,6 @@ static void plexUpdate(void);
 static void mpvUpdate(void);
 static void iconsUpdate(void);
 static void btdApply(bool full);
-static bool gHelperMenu(HMENU menu);        // the G-Helper section (mode and GPU), while it runs
-static void gHelperMenuCommand(int cmd);
 static bool cmfMenu(HMENU menu);            // the CMF Buds section, while they're connected
 static void cmfMenuCommand(int cmd);
 static bool cmfConnected(void);
@@ -1438,13 +1432,6 @@ static const wchar_t *cmfName(void);
 static void cmfGameUpdate(void);
 
 
-static bool gHelperInstalled(void) {  // G-Helper has run on this PC: it has a config.json
-  const wchar_t *appData = _wgetenv(L"APPDATA");
-  wchar_t path[MAX_PATH];
-  if (!appData) return false;
-  _snwprintf(path, MAX_PATH, L"%ls\\GHelper\\config.json", appData);
-  return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
-}
 
 
 // Menu items: a header (dimmed text), an on/off item, and a choice (with a dot when chosen).
@@ -1481,7 +1468,6 @@ static void showTrayMenu(void) {
   _snwprintf(title, 48, L"Win-Helper %hs", APP_VERSION_STR);
   wchar_t install[64];
   _snwprintf(install, 64, L"Install Win-Helper %hs", gPendingTag[0] == 'v' ? gPendingTag + 1 : gPendingTag);
-  bool gHelper = gHelperInstalled();
 
   // The main menu: things to switch now (not stored in settings.yaml), a section per
   // device or app, only where it applies.
@@ -1489,7 +1475,6 @@ static void showTrayMenu(void) {
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, MF_POPUP, (UINT_PTR)settings, L"Settings");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  if (gHelper && gHelperMenu(menu)) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);  // while G-Helper runs
   if (gBtdPresent) {  // only with the dongle plugged in
     static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
     int now = btdCurrentMode();  // asked from the dongle, -1 if it didn't answer
@@ -1569,7 +1554,6 @@ static void showTrayMenu(void) {
     settingsSetBool("checkForUpdatesOnStart", gCheckUpdates);
   }
   if (cmd >= ID_BTD_MODE && cmd <= ID_BTD_MODE + 2) btdSetNow(cmd - ID_BTD_MODE);
-  if (cmd >= ID_GH_FIRST && cmd <= ID_GH_LAST) gHelperMenuCommand(cmd);
   if (cmd >= ID_CMF_FIRST && cmd <= ID_CMF_LAST) cmfMenuCommand(cmd);
   // Setting toggles: applied now and written to settings.yaml (only that value changes).
   if (cmd == ID_DRAG) {
@@ -2872,55 +2856,6 @@ static void gHelperExited(void) {
   windowWatchUpdate();  // watch for it starting again
 }
 
-// ---- tray menu: G-Helper's modes by hand (main thread), with its hotkeys like the rest
-
-static bool gHelperMenu(HMENU menu) {
-  if (!gHelperRunning() && !gHelperFind()) return false;
-  GHelperConfig *c = malloc(sizeof *c);
-  bool shown = false;
-  if (c && gHelperConfigRead(c) && gHelperInt(c, "skip_hotkeys", 0) != 1) {
-    shown = true;
-    addHeader(menu, L"G-Helper");
-    int now = gHelperInt(c, "performance_mode", -1);
-    static const int order[5] = { 2, 0, 1, 3, 4 };  // silent, balanced, turbo, custom modes
-    static const wchar_t *const names[3] = { L"Balanced", L"Turbo", L"Silent" };
-    addChoiceLabel(menu, L"Mode:");
-    for (int i = 0; i < 5; i++) {
-      int m = order[i];
-      wchar_t text[64];
-      if (m < 3) {
-        wcscpy(text, names[m]);
-      } else {  // a custom mode, if made in G-Helper
-        char key[16], name[48] = "";
-        snprintf(key, sizeof key, "mode_name_%d", m);
-        if (!gHelperValue(c, key, NULL, name, sizeof name)) continue;
-        if (!name[0]) snprintf(name, sizeof name, "Custom %d", m - 2);
-        if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, text, 64)) continue;
-      }
-      addChoice(menu, ID_GH_MODE + m, now == m, text);
-    }
-    int gpu = gHelperInt(c, "gpu_mode", -1), autoGpu = gHelperInt(c, "gpu_auto", 0);
-    if (autoGpu == 1) addHeader(menu, L"GPU: Optimized (set in G-Helper)");
-    else if (gpu == 2) addHeader(menu, L"GPU: Ultimate (set in G-Helper)");
-    else addToggle(menu, ID_GH_GPU, gpu == GH_GPU_STANDARD, L"Enable GPU");
-  }
-  free(c);
-  return shown;
-}
-
-static void gHelperMenuCommand(int cmd) {
-  GHelperConfig *c = malloc(sizeof *c);
-  if (c && gHelperRunning() && gHelperConfigRead(c)) {
-    if (cmd >= ID_GH_MODE && cmd <= ID_GH_MODE + 4) gHelperSetMode(c, cmd - ID_GH_MODE);  // during a game: remembered for it
-    if (cmd == ID_GH_GPU) {
-      bool on = gHelperInt(c, "gpu_mode", -1) != GH_GPU_STANDARD;
-      gGpuOnByUs = false;  // yours now: not switched back when Steam closes
-      KillTimer(gWnd, TIMER_STEAM_ECO);
-      gHelperSetGpu(c, on ? GH_GPU_STANDARD : GH_GPU_ECO);
-    }
-  }
-  free(c);
-}
 
 // ---------------------------------------------------------------- keyboard backlight and fullscreen video
 //

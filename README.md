@@ -24,8 +24,8 @@ Small Windows background app with a set of tweaks for a Windows laptop:
   (see [Plex](#plex)).
 - **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
   (see [Keyboard backlight](#keyboard-backlight)).
-- **G-Helper**: on ASUS laptops with G-Helper, its modes from the tray menu, and opening
-  Steam turns the GPU on (on the power brick) and games run in turbo (see [G-Helper](#g-helper)).
+- **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on (on the power
+  brick) and games run in turbo (see [G-Helper](#g-helper)).
 - **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
   mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 - **CMF Buds 2**: battery levels, noise control, spatial audio, Ultra Bass and low lag mode
@@ -180,13 +180,8 @@ notice (`plexScanOnFileChanges`, on by default).
 
 ## G-Helper
 
-On ASUS laptops with [G-Helper](https://github.com/seerge/g-helper) running, the tray menu's
-**G-Helper** section switches its performance **Mode** (Silent, Balanced, Turbo, and your
-custom modes) and **Enable GPU** (Standard when checked, Eco when not; a GPU in Optimized
-or Ultimate mode is shown, but those have no hotkey to switch with). The menu shows the
-modes G-Helper has saved, about 2 seconds after a change.
-
-Steam also changes G-Helper's modes:
+On ASUS laptops with [G-Helper](https://github.com/seerge/g-helper) running, Steam changes
+G-Helper's modes:
 
 - **GPU:** while the laptop runs on its power brick, opening a Steam window (library,
   store, Big Picture) turns the GPU on (G-Helper's Standard mode) if it's in Eco, so it's
@@ -199,7 +194,7 @@ Steam also changes G-Helper's modes:
   yourself meanwhile. `gHelperEnableGpuWhileSteamOpen: false` turns this off.
 - **Performance mode:** a running Steam game gets **turbo**, or the mode it has in
   `gHelperSteamGameModes`. When it ends, the mode you had before comes back.
-- **Per-game modes are learned:** switch to another mode (in G-Helper or the tray menu) while a game is running,
+- **Per-game modes are learned:** switch G-Helper to another mode while a game is running,
   and that mode is remembered for the game (in `gHelperSteamGameModes`) and used from then on.
   `gHelperRememberModesForSteamGames: false` (tray: **Remember mode for Steam games**) stops that;
   the modes already in `gHelperSteamGameModes` are still used.
@@ -330,9 +325,9 @@ soon as you save; a notification confirms them, or says what's wrong with the fi
 
 Every on/off setting can also be switched from the tray menu's **Settings** submenu, which
 changes just that value in the file (**Edit settings file** is there too). The main menu holds
-what you switch on the spot and isn't stored: G-Helper's mode and GPU, the Sennheiser BTD 700's mode,
-and the CMF Buds' controls, each shown only while that app or device is there (G-Helper
-running, the dongle plugged in, the earbuds connected). Settings has a section for every
+what you switch on the spot and isn't stored: the Sennheiser BTD 700's mode and the CMF
+Buds' controls, each shown only while the device is there (the dongle plugged in, the
+earbuds connected). Settings has a section for every
 feature, in the same order as the file, always. Three-finger drag and key remaps each have
 an **Enabled** item; while it's off, the rest of their section is hidden.
 
