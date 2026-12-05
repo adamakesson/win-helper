@@ -167,6 +167,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define ID_STEAM_GPU 130
 #define ID_STEAM_LEARN 131
 #define ID_ALTCLICK 132
+#define ID_PLEXDARK 133
 #define ID_CMF_FIRST 150
 #define ID_CMF_ANC 150   // 150-152: noise control
 #define ID_CMF_SPATIAL 153
@@ -1426,6 +1427,8 @@ static void gamepadUpdate(void);
 static void plexUpdate(void);
 static void mpvUpdate(void);
 static void iconsUpdate(void);
+static bool plexDarkBar(void);
+static void plexDarkBarToggle(void);
 static void btdApply(bool full);
 static bool cmfMenu(HMENU menu);            // the CMF Buds section, while they're connected
 static void cmfMenuCommand(int cmd);
@@ -1530,9 +1533,10 @@ static void showTrayMenu(void) {
   }
   {
     addHeader(settings, L"Plex");
-    addToggle(settings, ID_PLEXICON, gPlexIcon, L"Use custom icon");
     addToggle(settings, ID_PLEXAUDIO, gPlexAudio, L"Keep audio open while paused");
     addToggle(settings, ID_PLEXSCAN, gPlexScan, L"Scan libraries on file changes");
+    addToggle(settings, ID_PLEXDARK, plexDarkBar(), L"Dark title bar");
+    addToggle(settings, ID_PLEXICON, gPlexIcon, L"Use custom icon");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {  // always: it can be set before the dongle is plugged in
@@ -1579,6 +1583,7 @@ static void showTrayMenu(void) {
     settingsSetBool("keyboardBacklightOffForGamepadGames", gGamepadBacklight);
     gamepadUpdate();
   }
+  if (cmd == ID_PLEXDARK) plexDarkBarToggle();
   if (cmd == ID_PLEXICON) { gPlexIcon = !gPlexIcon; settingsSetBool("plexAppIcon", gPlexIcon); iconsUpdate(); }
   if (cmd == ID_PLEXAUDIO) { gPlexAudio = !gPlexAudio; settingsSetBool("plexKeepAudioOpenWhilePaused", gPlexAudio); mpvUpdate(); }
   if (cmd == ID_PLEXSCAN) { gPlexScan = !gPlexScan; settingsSetBool("plexScanOnFileChanges", gPlexScan); plexUpdate(); }
@@ -3861,12 +3866,13 @@ static void mpvUpdate(void) {
 
 // ---------------------------------------------------------------- title bar colors
 //
-// Plex's windows ("plexTitleBarColor"; the code handles a list of apps) get a title bar in its color, set from
+// Plex's windows ("plexDarkBarColor"; the code handles a list of apps) get a title bar in its color, set from
 // outside the app like Mica For Everyone does, with white or black text and buttons
 // (whichever is readable on that color). Windows reports each window as it's shown, so
 // this costs nothing while none open.
 
 #define MAX_TB_APPS 32
+#define PLEX_DARK_BAR RGB(0x1C, 0x1C, 0x1C)  // plexDarkBarColor's title bar color
 static wchar_t gTbApps[MAX_TB_APPS][64];  // program file names, like Plex.exe
 static COLORREF gTbColors[MAX_TB_APPS];
 static int gTbAppCount;
@@ -3945,6 +3951,37 @@ static void titleBarsUpdate(void) {
   if (!gWnd) return;  // not the running copy (installer, updater)
   windowWatchUpdate();
   if (gTbAppCount) EnumWindows(tbEnum, 0);
+}
+
+static bool plexDarkBar(void) {
+  for (int i = 0; i < gTbAppCount; i++)
+    if (!_wcsicmp(gTbApps[i], L"Plex.exe")) return true;
+  return false;
+}
+
+// Plex's windows back to the title bar Windows gives them (plexDarkBarColor turned off).
+static BOOL CALLBACK tbResetEnum(HWND w, LPARAM lp) {
+  (void)lp;
+  wchar_t exe[64];
+  if (!IsWindowVisible(w) || GetAncestor(w, GA_ROOT) != w || !windowExe(w, exe) || _wcsicmp(exe, L"Plex.exe")) return TRUE;
+  COLORREF none = 0xFFFFFFFF;  // DWMWA_COLOR_DEFAULT
+  DwmSetWindowAttribute(w, 35, &none, sizeof none);
+  DwmSetWindowAttribute(w, 36, &none, sizeof none);
+  return TRUE;
+}
+
+// Tray menu: plexDarkBarColor on or off.
+static void plexDarkBarToggle(void) {
+  bool on = !plexDarkBar();
+  gTbAppCount = 0;
+  if (on) {
+    wcscpy(gTbApps[0], L"Plex.exe");
+    gTbColors[0] = PLEX_DARK_BAR;
+    gTbAppCount = 1;
+  }
+  settingsSetBool("plexDarkBarColor", on);
+  if (on) titleBarsUpdate();
+  else { windowWatchUpdate(); EnumWindows(tbResetEnum, 0); }
 }
 
 // ---------------------------------------------------------------- uninstall
@@ -4464,15 +4501,16 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       }
       st->cmfWarn = (int)v;
       st->found |= FOUND_CMF_WARN;
-    } else if (!strcmp(key, "plexTitleBarColor")) {
-      COLORREF c;
+    } else if (!strcmp(key, "plexDarkBarColor")) {
+      bool dark;
+      if (!yamlBool(value, &dark)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->tbAppCount = 0;
-      if (*value && !tbParseColor(value, &c)) {
-        snprintf(err, errLen, "plexTitleBarColor must be a color like \"#1C1C1C\" (with the quotes), or \"\" (line %d)", lineNo);
-        return false;
-      }
-      if (*value) tbAddApp(st, "Plex.exe", c, lineNo, err, errLen);
+      if (dark) tbAddApp(st, "Plex.exe", PLEX_DARK_BAR, lineNo, err, errLen);
       st->found |= FOUND_TBCOLORS;
+    } else if (!strcmp(key, "plexTitleBarColor")) {  // 1.46-1.70: a color, or "" for none
+      st->tbAppCount = 0;
+      if (*value) tbAddApp(st, "Plex.exe", PLEX_DARK_BAR, lineNo, err, errLen);
+      st->found |= FOUND_TBCOLORS | FOUND_OBSOLETE;
     } else if (!strcmp(key, "plexKeepAudioOpenWhilePaused")) {
       if (!yamlBool(value, &st->plexAudio)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_PLEX_AUDIO;
@@ -4664,10 +4702,9 @@ static const char kHelpCmfWarn[] =
   "#   a number  a percentage, like 10: a notification when the left or right earbud drops to\n"
   "#             this level or below.\n";
 static const char kHelpPlexColor[] =
-  "# Title bar color for the Plex app (Plex.exe), which keeps a light title bar in dark mode:\n"
-  "#   \"\"        leave it as Plex draws it.\n"
-  "#   a color   \"#RRGGBB\", with the quotes, like \"#1C1C1C\". Text and buttons turn white or\n"
-  "#             black, whichever is readable on it. Windows 11 only.\n";
+  "# Title bar for the Plex app (Plex.exe), which keeps a light title bar in dark mode:\n"
+  "#   true   dark gray (#1C1C1C), with white text and buttons. Windows 11 only.\n"
+  "#   false  leave it as Plex draws it.\n";
 static const char kHelpPlexAudio[] =
   "# Plex audio over Bluetooth:\n"
   "#   true   Plex keeps the audio stream open while a video is paused or you skip (it plays\n"
@@ -4837,14 +4874,9 @@ static void settingsWrite(void) {
     yamlPut(f, gGameNames[i]);
     fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
   }
-  int plex = -1;
-  for (int i = 0; i < gTbAppCount; i++)
-    if (!_wcsicmp(gTbApps[i], L"Plex.exe")) plex = i;
-  char color[16] = "\"\"";
-  if (plex >= 0)
-    snprintf(color, sizeof color, "\"#%02X%02X%02X\"", GetRValue(gTbColors[plex]), GetGValue(gTbColors[plex]), GetBValue(gTbColors[plex]));
-  fprintf(f, "\n%s%splexAppIcon: %s\n\n%splexTitleBarColor: %s\n\n%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n",
-          kSecPlex, kHelpPlexIcon, gPlexIcon ? "true" : "false", kHelpPlexColor, color, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false");
+  fprintf(f, "\n%s%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n\n%splexDarkBarColor: %s\n\n%splexAppIcon: %s\n",
+          kSecPlex, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false", kHelpPlexColor,
+          plexDarkBar() ? "true" : "false", kHelpPlexIcon, gPlexIcon ? "true" : "false");
   fprintf(f, "\n%s%s%ssennheiserBtd700GamingModeForSteamGames: %s\n", kSecBtd, kHelpBtdMode, kHelpBtdGames,
           gBtdGaming ? "true" : "false");
   fprintf(f, "\n%s%scmfBudsLowLagForSteamGames: %s\n\n%scmfBudsLowBatteryWarning: %d\n", kSecCmf, kHelpCmfLag,
@@ -4984,6 +5016,7 @@ static void settingsApply(Settings *st, bool userEdit) {
   }
   gTbAppCount = st->tbAppCount;
   titleBarsUpdate();
+  if (tbChanged && !gTbAppCount && gWnd) EnumWindows(tbResetEnum, 0);  // turned off: Windows' own title bar
   if (st->plexIcon != gPlexIcon) {
     gPlexIcon = st->plexIcon;
     iconsUpdate();
@@ -5036,7 +5069,7 @@ static void settingsApply(Settings *st, bool userEdit) {
     if (gWnd) { trayNotify(L"Some key remaps were skipped", gSettingsError); gSettingsError[0] = 0; }
   } else if (userEdit && (dragChanged || remapsChanged || tbChanged)) {
     wchar_t msg[200];
-    _snwprintf(msg, 200, L"%d key remaps active. Jump threshold %g mm%ls. Plex title bar color %ls.",
+    _snwprintf(msg, 200, L"%d key remaps active. Jump threshold %g mm%ls. Plex dark title bar %ls.",
                gRemapCount, gJumpMm, gJumpMm <= 0 ? L" (off)" : L"", gTbAppCount ? L"on" : L"off");
     trayNotify(L"Win-Helper settings applied", msg);
   }
@@ -5047,9 +5080,9 @@ static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
   st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->keyRemapsOn = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = true;
   st->cmfWarn = 10;  // for anything the file leaves out
-  st->tbAppCount = 1;  // plexTitleBarColor: "#1C1C1C"
+  st->tbAppCount = 1;  // plexDarkBarColor: true
   snprintf(st->tbApps[0], 64, "Plex.exe");
-  st->tbColors[0] = RGB(0x1C, 0x1C, 0x1C);
+  st->tbColors[0] = PLEX_DARK_BAR;
   st->jump = 0;  // off: only some touchpads need it
 }
 

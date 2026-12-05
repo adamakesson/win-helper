@@ -182,9 +182,9 @@ custom icon**).
 ### Dark title bar
 
 The Plex app keeps a light title bar even when Windows is in dark mode. Win-Helper gives
-its windows a dark one, the way Mica For Everyone does, in the color set by
-`plexTitleBarColor` (`"#1C1C1C"` by default; `""` leaves Plex as it is). Text and buttons
-turn white or black, whichever is readable on the color. Windows 11 only.
+its windows a dark gray one (#1C1C1C) with white text and buttons, the way Mica For
+Everyone does (`plexDarkBarColor`, on by default; tray icon → **Settings** → **Dark title
+bar**). Windows 11 only.
 
 ### Bluetooth audio sync
 
@@ -348,10 +348,10 @@ gHelperEnableGpuWhileSteamOpen: true
 gHelperChangeModesForSteamGames: true
 gHelperRememberModesForSteamGames: true
 gHelperSteamGameModes: {}
-plexAppIcon: true
-plexTitleBarColor: "#1C1C1C"
 plexKeepAudioOpenWhilePaused: true
 plexScanOnFileChanges: true
+plexDarkBarColor: true
+plexAppIcon: true
 sennheiserBtd700GamingModeForSteamGames: true
 cmfBudsLowLagForSteamGames: true
 cmfBudsLowBatteryWarning: 10
@@ -383,10 +383,10 @@ always be copied back from there.
 | `gHelperChangeModesForSteamGames` | While G-Helper is running, Steam games get turbo (or their mode in `gHelperSteamGameModes`), see [G-Helper](#g-helper). `true` by default |
 | `gHelperRememberModesForSteamGames` | Remember a mode you switch to during a Steam game, in `gHelperSteamGameModes`. `true` by default |
 | `gHelperSteamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
-| `plexAppIcon` | Win-Helper's Plex icon for the Plex app, see [Custom icon](#custom-icon). `true` by default |
-| `plexTitleBarColor` | Title bar color for the Plex app, see [Plex](#plex). `"#1C1C1C"` by default, `""` for none |
 | `plexKeepAudioOpenWhilePaused` | Keep Plex's audio stream open while paused, so Bluetooth audio stays in sync, see [Bluetooth audio sync](#bluetooth-audio-sync). `true` by default |
 | `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
+| `plexDarkBarColor` | A dark title bar for the Plex app, see [Dark title bar](#dark-title-bar). `true` by default |
+| `plexAppIcon` | Win-Helper's Plex icon for the Plex app, see [Custom icon](#custom-icon). `true` by default |
 | `sennheiserBtd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
 | `cmfBudsLowLagForSteamGames` | CMF Buds' low lag mode during Steam games, see [CMF Buds 2](#cmf-buds-2). `true` by default |
 | `cmfBudsLowBatteryWarning` | Notify when an earbud drops to this percentage. `10` by default, `0` for off |
