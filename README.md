@@ -15,7 +15,7 @@ Small Windows background app with a set of tweaks for a Windows laptop:
 
 - **Three-finger drag** on Precision Touchpads: put three fingers down and move to drag
   windows or select text, as if holding the left button.
-- **The Windows key acts as Ctrl** (see [Windows key = Ctrl key](#windows-key--ctrl-key)).
+- **The Windows keys act as Ctrl** (see [Windows key = Ctrl key](#windows-key--ctrl-key)).
 - **Key remaps**: shortcuts that send other keys, which you can change in the settings file
   (see [Key remaps](#key-remaps)).
 - **Ctrl+click and Alt+click** give a plain right-click, and a three-finger drag started
@@ -26,8 +26,8 @@ Small Windows background app with a set of tweaks for a Windows laptop:
 - **App icons**: replace any app's icon with your own (see [App icons](#app-icons)).
 - **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
   (see [Keyboard backlight](#keyboard-backlight)).
-- **Steam and G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on
-  (on the power brick) and games run in turbo (see [Steam and G-Helper](#steam-and-g-helper)).
+- **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on
+  (on the power brick) and games run in turbo (see [G-Helper](#g-helper)).
 - **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
   mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 
@@ -46,7 +46,8 @@ Small Windows background app with a set of tweaks for a Windows laptop:
   real (some touchpads briefly report several times the real movement when a drag starts
   fast; see `threeFingerDragJumpThreshold` in [Settings](#settings)). None of this limits
   how fast you can drag.
-- `threeFingerDrag: false` in [Settings](#settings) turns it off.
+- Tray icon → **Three-finger drag** turns it on or off (`threeFingerDrag` in
+  [Settings](#settings)). The learned pointer speeds are kept while it's off.
 
 **Credit:** Win-Helper's three-finger drag is inspired by
 [ThreeFingerDragOnWindows](https://github.com/ClementGre/ThreeFingerDragOnWindows) by
@@ -55,14 +56,16 @@ and contains none of its code.
 
 ## Windows key = Ctrl key
 
-- The **left Windows key acts as Ctrl**, next to the space bar: Win+C copies, Win+W closes
-  a tab, Win+click opens a link in a new tab, and so on.
+- **Both Windows keys act as Ctrl** (the left one becomes left Ctrl, the right one right
+  Ctrl): Win+C copies, Win+W closes a tab, Win+click opens a link in a new tab, and so on.
 - Since that takes the Windows key's own role, **left Alt+W acts as the Windows key**,
   held for as long as W is held: alone it opens Start, and with other keys it makes
   Windows-key shortcuts (Alt+W+E opens File Explorer, Alt+W+Shift+S takes a screenshot).
   The one exception is Alt+W+L: Windows only lets a physical Windows key lock the PC.
 
-This is always on and can't be changed in the settings file.
+Tray icon → **Key remaps** → **Windows keys as Ctrl** turns it off (`windowsKeysAsCtrl`
+in [Settings](#settings)); the Windows keys and Alt+W then work normally. It's part of
+the key remaps, so it's also off while **Key remaps** is.
 
 ## Key remaps
 
@@ -76,9 +79,13 @@ Shortcuts that send other keys instead. These are the defaults:
 | Ctrl+Shift+4 | Win+Shift+S (snip part of the screen) |
 | Ctrl+I | Ctrl+Shift+C |
 
-"Ctrl" includes the left Windows key. A remap only fires with exactly those modifiers
+"Ctrl" includes the Windows keys (while they act as Ctrl). A remap only fires with exactly those modifiers
 held, the way AutoHotkey hotkeys do: Ctrl+D doesn't fire for Ctrl+Shift+D. Modifiers that
 aren't part of the keys sent are released for that moment, so Ctrl+D sends a plain Delete.
+
+Tray icon → **Key remaps** turns all of them off and on again, together with
+[Windows key = Ctrl key](#windows-key--ctrl-key) (`keyRemapsEnabled` in
+[Settings](#settings)). Your remaps stay in the settings file meanwhile.
 
 ### Changing them
 
@@ -98,8 +105,8 @@ keyRemaps:
   `PrintScreen`, or a character that has its own key on your keyboard layout, like `<`
   or `´` (the `+` key is written `Ctrl++`). Keys containing `#` or `:` need quotes:
   `"Ctrl+#": Delete`.
-- In the keys you press, `Ctrl` also means the left Windows key, and `Win` can't be used.
-  `Alt+W` is reserved for the Windows key. `Alt` is the plain Alt key: AltGr always keeps
+- In the keys you press, `Win` can't be used, and `Ctrl` also means the Windows keys while
+  they act as Ctrl (then `Alt+W` is reserved for the Windows key). `Alt` is the plain Alt key: AltGr always keeps
   typing its characters, even when Alt with the same key is remapped.
 - An entry with a mistake is skipped, with a notification saying why; the others still
   work. `keyRemaps: {}` turns them all off.
@@ -178,7 +185,7 @@ notice (`plexScanOnFileChanges`, on by default).
 - It works for folders on this PC. Changes on a NAS or network share made from another
   computer often aren't reported to Windows at all, so they can't be noticed this way.
 
-## Steam and G-Helper
+## G-Helper
 
 On ASUS laptops with [G-Helper](https://github.com/seerge/g-helper) running, Steam changes
 G-Helper's modes:
@@ -273,7 +280,8 @@ btd700Connection: keep
 - `btd700Connection`: `keep` (the dongle decides), `classic` (classic Bluetooth, aptX
   codecs) or `leAudio` (Bluetooth LE Audio, LC3; often lower latency).
 - While the dongle is plugged in, the tray menu has a **BTD 700 mode** section to choose
-  the default mode (it changes `btd700DefaultMode` in the settings file).
+  the default mode and turn gaming mode for Steam games on or off (it changes the
+  settings file).
 - If you change the mode with the dongle's button, Win-Helper leaves it until the next
   game starts or ends. Without the dongle, these settings do nothing.
 - Win-Helper talks to the dongle the way Sennheiser's Dongle Control app does. The
@@ -298,8 +306,15 @@ Built for Windows 10/11 with a Precision Touchpad.
 ## Settings
 
 Tray icon → **Edit settings** opens `%APPDATA%\Win-Helper\settings.yaml`. Changes apply as
-soon as you save; a notification confirms them, or says what's wrong with the file. The
-startup and update options can also be switched from the tray menu, which updates the file.
+soon as you save; a notification confirms them, or says what's wrong with the file.
+
+Every on/off setting can also be switched from the tray menu, which changes just that
+value in the file. The menu has a section per feature, in the same order as the file;
+sections that don't apply to the PC are left out (three-finger drag without a Precision
+Touchpad, keyboard backlight on laptops that aren't ASUS, Plex when neither the Plex app
+nor Plex Media Server is installed, G-Helper when it isn't installed, BTD 700 without the
+dongle). For three-finger drag and key remaps, the section's first item is the feature's
+own toggle.
 
 ```yaml
 runAtStartup: true
@@ -307,20 +322,22 @@ runAsAdministrator: true
 checkForUpdatesOnStart: true
 threeFingerDrag: true
 threeFingerDragJumpThreshold: 0
-plexTitleBarColor: "#1C1C1C"
-plexKeepAudioOpenWhilePaused: true
-plexScanOnFileChanges: true
-appIconsFolder: ""
-steamChangesGHelperModes: true
-steamGameModes: {}
-keyboardBacklightOffOnFullscreenVideoPlayback: true
-keyboardBacklightOffForGamepadGames: true
-btd700DefaultMode: highQuality
-btd700GamingModeForSteamGames: true
-btd700Connection: keep
+keyRemapsEnabled: true
+windowsKeysAsCtrl: true
 keyRemaps:
   Ctrl+D: Delete
   # ... the other key remaps
+keyboardBacklightOffOnFullscreenVideoPlayback: true
+keyboardBacklightOffForGamepadGames: true
+plexTitleBarColor: "#1C1C1C"
+plexKeepAudioOpenWhilePaused: true
+plexScanOnFileChanges: true
+steamChangesGHelperModes: true
+steamGameModes: {}
+btd700DefaultMode: highQuality
+btd700GamingModeForSteamGames: true
+btd700Connection: keep
+appIconsFolder: ""
 ```
 
 The file is divided into a section per feature, with a comment above every setting
@@ -335,18 +352,20 @@ your values (comments you added yourself are replaced too).
 | `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
 | `threeFingerDrag` | Three-finger drag on or off. `true` by default |
 | `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
+| `keyRemapsEnabled` | Key remaps on or off: `windowsKeysAsCtrl` and `keyRemaps`. `true` by default |
+| `windowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows key = Ctrl key](#windows-key--ctrl-key). `true` by default |
+| `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
+| `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
+| `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
 | `plexTitleBarColor` | Title bar color for the Plex app, see [Plex](#plex). `"#1C1C1C"` by default, `""` for none |
 | `plexKeepAudioOpenWhilePaused` | Keep Plex's audio stream open while paused, so Bluetooth audio stays in sync, see [Bluetooth audio sync](#bluetooth-audio-sync). `true` by default |
 | `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
-| `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (on the power brick) and games get turbo, see [Steam and G-Helper](#steam-and-g-helper). `true` by default |
+| `steamChangesGHelperModes` | While G-Helper is running, Steam turns the GPU on (on the power brick) and games get turbo, see [G-Helper](#g-helper). `true` by default |
 | `steamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
-| `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
-| `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
 | `btd700DefaultMode` | Sennheiser BTD 700 dongle mode outside Steam games: `highQuality` (default), `gaming` or `broadcast`, see [Sennheiser BTD 700](#sennheiser-btd-700) |
 | `btd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
 | `btd700Connection` | BTD 700 connection type: `keep` (default), `classic` or `leAudio` |
 | `appIconsFolder` | Folder with replacement app icons, see [App icons](#app-icons). `""` (the default) means `%APPDATA%\Win-Helper\icons`. Environment variables like `%USERPROFILE%` work |
-| `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
 
 ## Debug mode
 

@@ -94,6 +94,8 @@
 
 #define DRAG_FINGERS              3      // fingers that start a drag
 static bool gThreeFingerDrag = true;      // settings.yaml: threeFingerDrag
+static volatile bool gKeyRemapsOn = true; // settings.yaml: keyRemapsEnabled
+static volatile bool gWinAsCtrl = true;   // settings.yaml: windowsKeysAsCtrl
 #define START_THRESHOLD_MM        1.0    // group movement before the button goes down
 #define RELEASE_DELAY_MS          450    // grace period to lift and re-place fingers
 #define CANCEL_MOVE_PX            2      // cursor movement during the grace period that drops immediately
@@ -151,6 +153,15 @@ static bool gThreeFingerDrag = true;      // settings.yaml: threeFingerDrag
 #define ID_UPDATE 105
 #define ID_AUTOUPDATE 107
 #define ID_BTD_MODE 110  // 110-112: the BTD 700 modes
+#define ID_DRAG 120      // the setting toggles
+#define ID_REMAPS 121
+#define ID_WINCTRL 122
+#define ID_VIDEO 123
+#define ID_GAMEPAD 124
+#define ID_PLEXAUDIO 125
+#define ID_PLEXSCAN 126
+#define ID_STEAM 127
+#define ID_BTDGAMING 128
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Win-Helper"
 #define WM_UPDATE_RESULT (WM_APP + 5)
 #define WM_DEBUG_ESCAPE (WM_APP + 6)
@@ -1063,12 +1074,22 @@ static void sendKey(UINT vk, bool down) {
   if (vk < 256) kLog[vk] = down;
 }
 
+// Are the Windows keys Ctrl right now? (keyRemapsEnabled and windowsKeysAsCtrl)
+static bool winIsCtrl(void) { return gKeyRemapsOn && gWinAsCtrl; }
+
+// Is a key physically held that makes this modifier down? (A Ctrl key, or its side's
+// Windows key while those are Ctrl.)
+static bool physFor(UINT vk) {
+  if (vk == VK_LCONTROL) return kPhys[VK_LCONTROL] || (winIsCtrl() && kPhys[VK_LWIN]);
+  if (vk == VK_RCONTROL) return kPhys[VK_RCONTROL] || (winIsCtrl() && kPhys[VK_RWIN]);
+  return kPhys[vk];
+}
+
 // What Windows should currently see for a modifier, given the physical keys.
 static bool wantDown(UINT vk) {
   if (kSup[vk]) return false;
-  if (vk == VK_LWIN) return false;                                  // left Win is Ctrl
-  if (vk == VK_LCONTROL) return kPhys[VK_LCONTROL] || kPhys[VK_LWIN];
-  return kPhys[vk];
+  if ((vk == VK_LWIN || vk == VK_RWIN) && winIsCtrl()) return false;  // the Windows keys are Ctrl
+  return physFor(vk);
 }
 
 static void updatePhysFlags(void) {
@@ -1195,9 +1216,10 @@ static LRESULT CALLBACK keyboardHook(int code, WPARAM wp, LPARAM lp) {
 
   if (isMod(vk)) {
     kPhys[vk] = down;
-    UINT target = vk == VK_LWIN ? VK_LCONTROL : vk;
-    if (!down && !kPhys[VK_LCONTROL] && !kPhys[VK_LWIN]) kSup[VK_LCONTROL] = false;
-    if (!down && vk != VK_LWIN && vk != VK_LCONTROL) kSup[vk] = false;
+    UINT target = vk;
+    if (winIsCtrl() && vk == VK_LWIN) target = VK_LCONTROL;
+    if (winIsCtrl() && vk == VK_RWIN) target = VK_RCONTROL;
+    if (!down && !physFor(target)) kSup[target] = false;
     updatePhysFlags();
     bool want = wantDown(target);
     // Pass the real event through only if it is what Windows should see (a release only
@@ -1207,7 +1229,7 @@ static LRESULT CALLBACK keyboardHook(int code, WPARAM wp, LPARAM lp) {
       return CallNextHookEx(NULL, code, wp, lp);
     }
     if (want != kLog[target]) sendKey(target, want);
-    return 1;  // swallowed: left Win, a hidden modifier, or no change for Windows
+    return 1;  // swallowed: a Windows key as Ctrl, a hidden modifier, or no change for Windows
   }
 
   if (!down) {
@@ -1218,11 +1240,11 @@ static LRESULT CALLBACK keyboardHook(int code, WPARAM wp, LPARAM lp) {
   }
   kPhys[vk] = true;
 
-  // Left Alt+W is the Windows key, held for as long as W is: alone it opens Start, with
+  // While the Windows keys are Ctrl, left Alt+W is the Windows key, held for as long as W is: alone it opens Start, with
   // other keys it makes Windows-key combinations. Alt is hidden meanwhile (and pressed
   // again if a later key needs it). Right Alt is AltGr: left alone.
   if (vk == 'W' && gWinFromW) return 1;  // auto-repeat
-  if (vk == 'W' && kLog[VK_LMENU] && !kLog[VK_RMENU] && !kLog[VK_LCONTROL] && !kLog[VK_RCONTROL] &&
+  if (vk == 'W' && winIsCtrl() && kLog[VK_LMENU] && !kLog[VK_RMENU] && !kLog[VK_LCONTROL] && !kLog[VK_RCONTROL] &&
       !kLog[VK_LSHIFT] && !kLog[VK_RSHIFT] && !kLog[VK_LWIN] && !kLog[VK_RWIN]) {
     const UINT alts[] = { VK_LMENU };
     hideModifiers(alts, 1);
@@ -1233,7 +1255,7 @@ static LRESULT CALLBACK keyboardHook(int code, WPARAM wp, LPARAM lp) {
   }
 
   bool restored = gWinFromW ? false : restoreHidden();  // keep Alt hidden while Win is held
-  if (runHotkey(vk)) { kSwallowUp[vk] = true; return 1; }
+  if (gKeyRemapsOn && runHotkey(vk)) { kSwallowUp[vk] = true; return 1; }
   if (restored) { replayKey(kb); return 1; }
   return CallNextHookEx(NULL, code, wp, lp);
 }
@@ -1397,6 +1419,50 @@ static bool precisionTouchpadPresent(void) {
 static void btdSetDefaultMode(int mode);
 static int gBtdDefaultMode;  // (defined with the BTD 700 code)
 static bool gBtdPresent;
+// Settings toggled from the tray menu (defined with their features further down).
+static bool gSteamModes, gVideoBacklight, gGamepadBacklight, gBtdGaming, gPlexAudio;
+static volatile bool gPlexScan;
+static void steamUpdate(void);
+static void videoUpdate(void);
+static void gamepadUpdate(void);
+static void plexUpdate(void);
+static void mpvUpdate(void);
+static void btdApply(bool full);
+
+// Which tray menu sections apply to this PC.
+static bool asusLaptop(void) {  // the ASUS ACPI driver (keyboard backlight)
+  HANDLE h = CreateFileW(L"\\\\.\\ATKACPI", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                         OPEN_EXISTING, 0, NULL);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  CloseHandle(h);
+  return true;
+}
+
+static bool gHelperInstalled(void) {  // G-Helper has run on this PC: it has a config.json
+  const wchar_t *appData = _wgetenv(L"APPDATA");
+  wchar_t path[MAX_PATH];
+  if (!appData) return false;
+  _snwprintf(path, MAX_PATH, L"%ls\\GHelper\\config.json", appData);
+  return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+static bool plexInstalled(void) {  // the Plex app (or Plex HTPC) or Plex Media Server
+  const wchar_t *local = _wgetenv(L"LOCALAPPDATA");
+  static const wchar_t *const dirs[] = { L"Plex", L"Plex HTPC", L"Plex Media Server" };
+  for (int i = 0; local && i < 3; i++) {
+    wchar_t path[MAX_PATH];
+    _snwprintf(path, MAX_PATH, L"%ls\\%ls", local, dirs[i]);
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return true;
+  }
+  HKEY k;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Plex, Inc.\\Plex Media Server", 0, KEY_READ, &k) != ERROR_SUCCESS) return false;
+  RegCloseKey(k);
+  return true;
+}
+
+static void addToggle(HMENU menu, UINT id, bool on, const wchar_t *text) {
+  AppendMenuW(menu, MF_STRING | (on ? MF_CHECKED : 0), id, text);
+}
 
 static void showTrayMenu(void) {
   POINT p;
@@ -1417,18 +1483,43 @@ static void showTrayMenu(void) {
   AppendMenuW(menu, MF_STRING | (gRunAsAdmin ? MF_CHECKED : 0), ID_ADMIN, L"Run as administrator");
   AppendMenuW(menu, MF_STRING | (gCheckUpdates ? MF_CHECKED : 0), ID_AUTOUPDATE, L"Check for updates on start");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  // The sections follow settings.yaml's order. A section's header is its toggle where the
+  // section is one feature (its other items show only while it's on).
+  if (precisionTouchpadPresent()) {
+    addToggle(menu, ID_DRAG, gThreeFingerDrag, L"Three-finger drag");
+    if (gThreeFingerDrag) {
+      AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status);  // pointer speed
+      AppendMenuW(menu, MF_STRING, ID_RELEARN, L"Relearn pointer speed");
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  }
+  addToggle(menu, ID_REMAPS, gKeyRemapsOn, L"Key remaps");
+  if (gKeyRemapsOn) addToggle(menu, ID_WINCTRL, gWinAsCtrl, L"Windows keys as Ctrl");
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  if (asusLaptop()) {
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Keyboard backlight");
+    addToggle(menu, ID_VIDEO, gVideoBacklight, L"Off during fullscreen videos");
+    addToggle(menu, ID_GAMEPAD, gGamepadBacklight, L"Off during gamepad games");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  }
+  if (plexInstalled()) {
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Plex");
+    addToggle(menu, ID_PLEXAUDIO, gPlexAudio, L"Keep audio open while paused");
+    addToggle(menu, ID_PLEXSCAN, gPlexScan, L"Scan libraries on file changes");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  }
+  if (gHelperInstalled()) {
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"G-Helper");
+    addToggle(menu, ID_STEAM, gSteamModes, L"Change modes for Steam games");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  }
   if (gBtdPresent) {  // only with the dongle plugged in
     static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"BTD 700 mode");
     for (int i = 0; i < 3; i++)
       AppendMenuW(menu, MF_STRING, ID_BTD_MODE + i, names[i]);
     CheckMenuRadioItem(menu, ID_BTD_MODE, ID_BTD_MODE + 2, ID_BTD_MODE + gBtdDefaultMode, MF_BYCOMMAND);
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  }
-  if (gThreeFingerDrag && precisionTouchpadPresent()) {
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Three-finger drag");
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status);    // pointer speed
-    AppendMenuW(menu, MF_STRING, ID_RELEARN, L"Relearn pointer speed");
+    addToggle(menu, ID_BTDGAMING, gBtdGaming, L"Gaming mode for Steam games");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   }
   AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit settings");
@@ -1451,6 +1542,28 @@ static void showTrayMenu(void) {
     settingsSetBool("checkForUpdatesOnStart", gCheckUpdates);
   }
   if (cmd >= ID_BTD_MODE && cmd <= ID_BTD_MODE + 2) btdSetDefaultMode(cmd - ID_BTD_MODE);
+  // Setting toggles: applied now and written to settings.yaml (only that value changes).
+  if (cmd == ID_DRAG) {
+    gThreeFingerDrag = !gThreeFingerDrag;  // the learned pointer speeds are kept either way
+    if (!gThreeFingerDrag) PostMessageW(gWnd, WM_CANCEL_DRAG, 0, 0);
+    settingsSetBool("threeFingerDrag", gThreeFingerDrag);
+  }
+  if (cmd == ID_REMAPS) { gKeyRemapsOn = !gKeyRemapsOn; settingsSetBool("keyRemapsEnabled", gKeyRemapsOn); }
+  if (cmd == ID_WINCTRL) { gWinAsCtrl = !gWinAsCtrl; settingsSetBool("windowsKeysAsCtrl", gWinAsCtrl); }
+  if (cmd == ID_VIDEO) {
+    gVideoBacklight = !gVideoBacklight;
+    settingsSetBool("keyboardBacklightOffOnFullscreenVideoPlayback", gVideoBacklight);
+    videoUpdate();
+  }
+  if (cmd == ID_GAMEPAD) {
+    gGamepadBacklight = !gGamepadBacklight;
+    settingsSetBool("keyboardBacklightOffForGamepadGames", gGamepadBacklight);
+    gamepadUpdate();
+  }
+  if (cmd == ID_PLEXAUDIO) { gPlexAudio = !gPlexAudio; settingsSetBool("plexKeepAudioOpenWhilePaused", gPlexAudio); mpvUpdate(); }
+  if (cmd == ID_PLEXSCAN) { gPlexScan = !gPlexScan; settingsSetBool("plexScanOnFileChanges", gPlexScan); plexUpdate(); }
+  if (cmd == ID_STEAM) { gSteamModes = !gSteamModes; settingsSetBool("steamChangesGHelperModes", gSteamModes); steamUpdate(); }
+  if (cmd == ID_BTDGAMING) { gBtdGaming = !gBtdGaming; settingsSetBool("btd700GamingModeForSteamGames", gBtdGaming); btdApply(false); }
   if (cmd == ID_SETTINGS) settingsEdit();
   if (cmd == ID_UPDATE) { if (gPendingTag[0]) updateInstallPending(); else updateCheck(false); }
   if (cmd == ID_DEBUG) { if (gDebugOn) debugFinish(); else debugStart(); }
@@ -4120,7 +4233,9 @@ static void debugFinish(void) {
 #define FOUND_DRAG    524288
 #define FOUND_PLEX_SCAN 1048576
 #define FOUND_PLEX_AUDIO 2097152
-#define FOUND_ALL     (FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | \
+#define FOUND_REMAPS_ON 4194304
+#define FOUND_WIN_CTRL 8388608
+#define FOUND_ALL     (FOUND_REMAPS_ON | FOUND_WIN_CTRL | FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | FOUND_ICONS | \
                        FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_MODE | FOUND_BTD_GAMING | \
                        FOUND_BTD_CONNECTION | FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
@@ -4135,6 +4250,7 @@ typedef struct {
   int tbAppCount;
   char iconFolder[MAX_PATH];
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
+  bool keyRemapsOn, winAsCtrl;
   int btdDefaultMode, btdConnection;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
@@ -4307,7 +4423,14 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     }
 
     inRemaps = inColors = inBalanced = inGameModes = false;
-    if (!strcmp(key, "threeFingerDrag")) {
+    if (!strcmp(key, "keyRemapsEnabled") || !strcmp(key, "windowsKeysAsCtrl")) {
+      bool isOn = key[0] == 'k';
+      if (!yamlBool(value, isOn ? &st->keyRemapsOn : &st->winAsCtrl)) {
+        snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo);
+        return false;
+      }
+      st->found |= isOn ? FOUND_REMAPS_ON : FOUND_WIN_CTRL;
+    } else if (!strcmp(key, "threeFingerDrag")) {
       if (!yamlBool(value, &st->threeFingerDrag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_DRAG;
     } else if (!strcmp(key, "btd700DefaultMode") || !strcmp(key, "btd700Connection")) {
@@ -4448,7 +4571,7 @@ static const char kSecIcons[] =
   "\n";
 static const char kSecSteam[] =
   "# ======================================================================================\n"
-  "# Steam and G-Helper\n"
+  "# G-Helper\n"
   "# ======================================================================================\n"
   "\n";
 static const char kSecBacklight[] =
@@ -4573,25 +4696,35 @@ static const char kHelpBtdConnection[] =
   "#   classic  classic Bluetooth, with the aptX codecs (aptX Lossless, Adaptive and so on).\n"
   "#   leAudio  Bluetooth LE Audio, with the LC3 codec: often lower latency, for headphones\n"
   "#            that support it.\n";
+static const char kHelpRemapsOn[] =
+  "# Key remaps:\n"
+  "#   true   on: windowsKeysAsCtrl and keyRemaps below apply.\n"
+  "#   false  off: the Windows keys and all shortcuts do what they normally do. The two\n"
+  "#          settings below stay as they are, for when you turn this back on.\n";
+static const char kHelpWinCtrl[] =
+  "# Windows keys (while keyRemapsEnabled is true):\n"
+  "#   true   both Windows keys work as Ctrl, like Cmd on a Mac: Win+C copies, Win+V\n"
+  "#          pastes, and so on. Left Alt+W then gives you the Windows key.\n"
+  "#   false  normal Windows keys, and left Alt+W is just Alt+W.\n";
 static const char kHelpRemaps[] =
-  "# Shortcuts that send other keys. One indented line per remap:\n"
+  "# Shortcuts that send other keys (while keyRemapsEnabled is true). One indented line\n"
+  "# per remap:\n"
   "#   the keys you press   modifiers joined with +, then one key, like Ctrl+Shift+7.\n"
   "#   the keys sent        the same way, like Delete or Win+Shift+S.\n"
   "# Like:\n"
   "#   keyRemaps:\n"
   "#     Ctrl+D: Delete\n"
   "# Writing keys:\n"
-  "#   modifiers   Ctrl, Alt, Shift, Win. In the keys you press, Ctrl also means the left\n"
-  "#               Windows key, and Win can't be used. Alt is the plain Alt key: AltGr always\n"
-  "#               keeps typing its characters.\n"
+  "#   modifiers   Ctrl, Alt, Shift, Win. In the keys you press, Win can't be used, and Ctrl\n"
+  "#               also means the Windows keys while windowsKeysAsCtrl is on. Alt is the\n"
+  "#               plain Alt key: AltGr always keeps typing its characters.\n"
   "#   keys        A-Z, 0-9, F1-F24, Delete, Backspace, Enter, Tab, Esc, Space, Left, Right,\n"
   "#               Up, Down, Home, End, PageUp, PageDown, Insert, PrintScreen, or a character\n"
   "#               that has its own key on your keyboard layout, like < or ´ (+ is written\n"
   "#               Ctrl++). Keys containing # or : need quotes: \"Ctrl+#\": Delete\n"
   "# A remap only happens with exactly those modifiers held: Ctrl+D isn't Ctrl+Shift+D.\n"
   "# {} turns them all off; delete keyRemaps to get the default remaps back.\n"
-  "# Always on, not changeable here: the left Windows key is Ctrl, left Alt+W is the\n"
-  "# Windows key, and Ctrl+click or Alt+click is a right-click.\n";
+  "# Always on, not changeable here: Ctrl+click or Alt+click is a right-click.\n";
 
 // Writes a key or value, quoted only if YAML would otherwise misread it.
 static void yamlPut(FILE *f, const char *text) {
@@ -4626,7 +4759,8 @@ static void settingsWrite(void) {
           kHelpUpdates, gCheckUpdates ? "true" : "false");
   fprintf(f, "%s%sthreeFingerDrag: %s\n\n%sthreeFingerDragJumpThreshold: %s\n\n", kSecDrag, kHelpDrag,
           gThreeFingerDrag ? "true" : "false", kHelpJump, jump);
-  fprintf(f, "%s%s", kSecRemaps, kHelpRemaps);
+  fprintf(f, "%s%skeyRemapsEnabled: %s\n\n%swindowsKeysAsCtrl: %s\n\n%s", kSecRemaps, kHelpRemapsOn,
+          gKeyRemapsOn ? "true" : "false", kHelpWinCtrl, gWinAsCtrl ? "true" : "false", kHelpRemaps);
   AcquireSRWLockShared(&gRemapLock);
   fputs(gRemapCount ? "keyRemaps:\n" : "keyRemaps: {}\n", f);
   for (int i = 0; i < gRemapCount; i++) {
@@ -4637,17 +4771,15 @@ static void settingsWrite(void) {
     fputc('\n', f);
   }
   ReleaseSRWLockShared(&gRemapLock);
-  char folder[MAX_PATH];
-  snprintf(folder, sizeof folder, "%ls", gIconSetting);
-  fprintf(f, "\n%s%sappIconsFolder: ", kSecIcons, kHelpIcons);
-  yamlPut(f, folder);
+  fprintf(f, "\n%s%skeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%skeyboardBacklightOffForGamepadGames: %s\n\n",
+          kSecBacklight, kHelpVideo, gVideoBacklight ? "true" : "false", kHelpGamepad, gGamepadBacklight ? "true" : "false");
   int plex = -1;
   for (int i = 0; i < gTbAppCount; i++)
     if (!_wcsicmp(gTbApps[i], L"Plex.exe")) plex = i;
   char color[16] = "\"\"";
   if (plex >= 0)
     snprintf(color, sizeof color, "\"#%02X%02X%02X\"", GetRValue(gTbColors[plex]), GetGValue(gTbColors[plex]), GetBValue(gTbColors[plex]));
-  fprintf(f, "\n\n%s%splexTitleBarColor: %s\n\n%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n", kSecPlex,
+  fprintf(f, "%s%splexTitleBarColor: %s\n\n%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n", kSecPlex,
           kHelpPlexColor, color, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false");
   fprintf(f, "\n%s%ssteamChangesGHelperModes: %s\n\n%s", kSecSteam, kHelpSteam, gSteamModes ? "true" : "false",
           kHelpGameModes);
@@ -4657,11 +4789,14 @@ static void settingsWrite(void) {
     yamlPut(f, gGameNames[i]);
     fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
   }
-  fprintf(f, "\n%s%skeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%skeyboardBacklightOffForGamepadGames: %s\n\n",
-          kSecBacklight, kHelpVideo, gVideoBacklight ? "true" : "false", kHelpGamepad, gGamepadBacklight ? "true" : "false");
-  fprintf(f, "%s%sbtd700DefaultMode: %s\n\n%sbtd700GamingModeForSteamGames: %s\n\n%sbtd700Connection: %s\n", kSecBtd,
+  fprintf(f, "\n%s%sbtd700DefaultMode: %s\n\n%sbtd700GamingModeForSteamGames: %s\n\n%sbtd700Connection: %s\n", kSecBtd,
           kHelpBtdMode, kBtdModes[gBtdDefaultMode], kHelpBtdGames, gBtdGaming ? "true" : "false", kHelpBtdConnection,
           kBtdConnections[gBtdConnection]);
+  char folder[MAX_PATH];
+  snprintf(folder, sizeof folder, "%ls", gIconSetting);
+  fprintf(f, "\n%s%sappIconsFolder: ", kSecIcons, kHelpIcons);
+  yamlPut(f, folder);
+  fputc('\n', f);
   fclose(f);
   markOwnWrite(path);
 }
@@ -4782,6 +4917,8 @@ static void settingsApply(Settings *st, bool userEdit) {
   gRunAsAdmin = st->runAsAdmin;
   gCheckUpdates = st->checkUpdates;
   gJumpMm = st->jump;
+  gKeyRemapsOn = st->keyRemapsOn;
+  gWinAsCtrl = st->winAsCtrl;
   setRemaps(st->remaps, st->remapCount);
   bool tbChanged = st->tbAppCount != gTbAppCount;
   for (int i = 0; i < st->tbAppCount; i++) {
@@ -4825,8 +4962,8 @@ static void settingsApply(Settings *st, bool userEdit) {
   gBtdConnection = st->btdConnection;
   if (btdChanged && gBtdPresent) btdApply(true);
   LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
-      "threeFingerDragJumpThreshold %.1f, %d title bar colors, %d key remaps\n", gRunAtStartup, gRunAsAdmin, gCheckUpdates,
-      gJumpMm, gTbAppCount, gRemapCount);
+      "threeFingerDragJumpThreshold %.1f, %d title bar colors, %d key remaps, keyRemapsEnabled %d, windowsKeysAsCtrl %d\n",
+      gRunAtStartup, gRunAsAdmin, gCheckUpdates, gJumpMm, gTbAppCount, gRemapCount, gKeyRemapsOn, gWinAsCtrl);
   if (st->skipped[0]) LOG("settings: skipped %s\n", st->skipped);
   // From an older version: add missing settings (and the explanation), drop removed ones.
   // Settings added since: insert just those, keeping the user's file (and comments) as is.
@@ -4847,7 +4984,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = true;  // for anything the file leaves out
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->keyRemapsOn = st->winAsCtrl = true;  // for anything the file leaves out
   st->tbAppCount = 1;  // plexTitleBarColor: "#1C1C1C"
   snprintf(st->tbApps[0], 64, "Plex.exe");
   st->tbColors[0] = RGB(0x1C, 0x1C, 0x1C);
@@ -4860,7 +4997,7 @@ static bool settingsDocsCurrent(const char *text) {
   static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpJump, kHelpPlexColor,
                                        kHelpPlexAudio, kHelpPlexScan,
                                        kHelpIcons, kHelpSteam, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
-                                       kHelpBtdGames, kHelpBtdConnection, kHelpRemaps, kSecGeneral, kSecDrag,
+                                       kHelpBtdGames, kHelpBtdConnection, kHelpRemapsOn, kHelpWinCtrl, kHelpRemaps, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecIcons, kSecSteam, kSecBacklight, kSecBtd };
   static char plain[65536];  // without the \r an editor may have added
   size_t o = 0;
