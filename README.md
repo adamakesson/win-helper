@@ -26,10 +26,10 @@ Small Windows background app with a set of tweaks for a Windows laptop:
   (see [Keyboard backlight](#keyboard-backlight)).
 - **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
   mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
-- **Nothing / CMF audio**: battery levels, noise cancellation and low lag mode for Nothing
+- **Nothing/CMF earphones**: battery levels, noise cancellation and low lag mode for Nothing
   and CMF earbuds and headphones from the tray menu, low lag mode during Steam games, and a
   low battery warning
-  (see [Nothing / CMF audio](#nothing--cmf-audio)).
+  (see [Nothing/CMF earphones](#nothingcmf-earphones)).
 
 ## Three-finger drag
 
@@ -279,7 +279,7 @@ sennheiserBtd700GamingModeForSteamGames: true
   protocol details come from [btd700ctl](https://github.com/sobalap/btd700ctl) by sobalap,
   a Linux driver for the dongle; Win-Helper's code is its own.
 
-## Nothing / CMF audio
+## Nothing/CMF earphones
 
 While Nothing or CMF earbuds or headphones are connected to the laptop (CMF Buds, Buds Pro,
 Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the tray menu has a section for them,
@@ -291,10 +291,10 @@ named after the device:
 - **Noise cancellation:** on, or noise control off. (If they're in Transparency mode, it
   shows unchecked, and turning it on switches to noise cancellation.)
 - **Low lag mode**, on or off.
-- **Low lag mode during Steam games** (`cmfBudsLowLagForSteamGames`, on by default): low
+- **Low lag mode during Steam games** (`nothingEarphonesLowLagForSteamGames`, on by default): low
   lag mode turns on when a Steam game starts and off again when it ends. If you turn it
   off during a game, it stays off until the game ends.
-- **Low battery warning** (`cmfBudsLowBatteryWarning`, `10` by default, `0` for off): a
+- **Low battery warning** (`nothingEarphonesLowBatteryWarning`, `10` by default, `0` for off): a
   notification when an earbud (or the headphones) drops to that percentage, once until it
   has been charged above it again.
 
@@ -359,8 +359,8 @@ plexScanOnFileChanges: true
 plexDarkBarColor: true
 plexAppIcon: true
 sennheiserBtd700GamingModeForSteamGames: true
-cmfBudsLowLagForSteamGames: true
-cmfBudsLowBatteryWarning: 10
+nothingEarphonesLowLagForSteamGames: true
+nothingEarphonesLowBatteryWarning: 10
 ```
 
 The file is divided into a section per feature, with a comment above every setting
@@ -394,8 +394,8 @@ always be copied back from there.
 | `plexDarkBarColor` | A dark title bar for the Plex app, see [Dark title bar](#dark-title-bar). `true` by default |
 | `plexAppIcon` | Win-Helper's Plex icon for the Plex app, see [Custom icon](#custom-icon). `true` by default |
 | `sennheiserBtd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
-| `cmfBudsLowLagForSteamGames` | CMF Buds' low lag mode during Steam games, see [Nothing / CMF audio](#nothing--cmf-audio). `true` by default |
-| `cmfBudsLowBatteryWarning` | Notify when an earbud drops to this percentage. `10` by default, `0` for off |
+| `nothingEarphonesLowLagForSteamGames` | Nothing/CMF earphones' low lag mode during Steam games, see [Nothing/CMF earphones](#nothingcmf-earphones). `true` by default |
+| `nothingEarphonesLowBatteryWarning` | Notify when an earbud drops to this percentage. `10` by default, `0` for off |
 
 ## Debug mode
 

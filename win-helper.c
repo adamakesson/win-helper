@@ -1543,7 +1543,7 @@ static void showTrayMenu(void) {
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {
-    addHeader(settings, cmfConnected() ? cmfName() : L"Nothing / CMF audio");
+    addHeader(settings, cmfConnected() ? cmfName() : L"Nothing/CMF earphones");
     addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
@@ -1591,7 +1591,7 @@ static void showTrayMenu(void) {
   if (cmd == ID_BTDGAMING) { gBtdGaming = !gBtdGaming; settingsSetBool("sennheiserBtd700GamingModeForSteamGames", gBtdGaming); btdApply(false); }
   if (cmd == ID_CMF_GAMELAG) {
     gCmfGameLag = !gCmfGameLag;
-    settingsSetBool("cmfBudsLowLagForSteamGames", gCmfGameLag);
+    settingsSetBool("nothingEarphonesLowLagForSteamGames", gCmfGameLag);
     cmfGameUpdate();
   }
   if (cmd == ID_SETTINGS) settingsEdit();
@@ -4475,7 +4475,9 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       inBalanced = !*value;
     } else if (!strcmp(key, "appIconsFolder")) {  // up to 1.49: replaced by built-in icons
       st->found |= FOUND_OBSOLETE;
-    } else if (!strcmp(key, "plexAppIcon") || !strcmp(key, "cmfBudsLowLagForSteamGames")) {
+    } else if (!strcmp(key, "plexAppIcon") || !strcmp(key, "nothingEarphonesLowLagForSteamGames") ||
+               !strcmp(key, "cmfBudsLowLagForSteamGames")) {
+      if (key[0] == 'c') st->found |= FOUND_OBSOLETE;  // its name in 1.50-1.73: rewritten with the new one
       bool *flag = key[0] == 'p' ? &st->plexIcon : &st->cmfGameLag;
       if (!yamlBool(value, flag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= key[0] == 'p' ? FOUND_PLEX_ICON : FOUND_CMF_LAG;
@@ -4490,11 +4492,12 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     } else if (!strcmp(key, "keyRemapsAltClickAsRightClick")) {
       if (!yamlBool(value, &st->altClick)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_ALT_CLICK;
-    } else if (!strcmp(key, "cmfBudsLowBatteryWarning")) {
+    } else if (!strcmp(key, "nothingEarphonesLowBatteryWarning") || !strcmp(key, "cmfBudsLowBatteryWarning")) {
+      if (key[0] == 'c') st->found |= FOUND_OBSOLETE;
       char *end;
       long v = strtol(value, &end, 10);
       if (end == value || *end || v < 0 || v > 100) {
-        snprintf(err, errLen, "cmfBudsLowBatteryWarning must be 0 (off) or a percentage, like 10 (line %d)", lineNo);
+        snprintf(err, errLen, "nothingEarphonesLowBatteryWarning must be 0 (off) or a percentage, like 10 (line %d)", lineNo);
         return false;
       }
       st->cmfWarn = (int)v;
@@ -4594,7 +4597,7 @@ static const char kSecPlex[] =
   "\n";
 static const char kSecCmf[] =
   "# ======================================================================================\n"
-  "# Nothing / CMF audio\n"
+  "# Nothing/CMF earphones\n"
   "# ======================================================================================\n"
   "\n";
 static const char kSecSteam[] =
@@ -4877,7 +4880,7 @@ static void settingsWrite(void) {
           plexDarkBar() ? "true" : "false", kHelpPlexIcon, gPlexIcon ? "true" : "false");
   fprintf(f, "\n%s%s%ssennheiserBtd700GamingModeForSteamGames: %s\n", kSecBtd, kHelpBtdMode, kHelpBtdGames,
           gBtdGaming ? "true" : "false");
-  fprintf(f, "\n%s%scmfBudsLowLagForSteamGames: %s\n\n%scmfBudsLowBatteryWarning: %d\n", kSecCmf, kHelpCmfLag,
+  fprintf(f, "\n%s%snothingEarphonesLowLagForSteamGames: %s\n\n%snothingEarphonesLowBatteryWarning: %d\n", kSecCmf, kHelpCmfLag,
           gCmfGameLag ? "true" : "false", kHelpCmfWarn, gCmfWarnAt);
   settingsCloseWrite(f, path, tmp);
 }
@@ -5458,14 +5461,14 @@ static void cleanUpdateDownloads(void) {
   }
 }
 
-// ---------------------------------------------------------------- Nothing and CMF audio
+// ---------------------------------------------------------------- Nothing/CMF earphones
 //
 // Nothing and CMF earbuds and headphones have a control channel: a Bluetooth serial
 // (RFCOMM) service, UUID aeac4a03-dff5-498f-843a-34487cf133eb, used by the Nothing X app.
 // While one is connected to this PC (found by its name: "CMF ...", "Nothing ...", or the
 // older "Ear (...)"), a thread of its own keeps it open: battery levels for the tray menu,
 // its tooltip and the low battery warning, and the noise cancellation and low lag mode
-// items (shown only once the device has reported them). "cmfBudsLowLagForSteamGames"
+// items (shown only once the device has reported them). "nothingEarphonesLowLagForSteamGames"
 // turns low lag mode on during Steam games.
 // The protocol, as worked out by others (ear-web, ear-tray, cmfpc): frames
 //   55 60 01 | command (2, LE) | payload length (2, LE) | operation ID | payload | CRC-16/MODBUS (2, LE)
@@ -5475,8 +5478,8 @@ static void cleanUpdateDownloads(void) {
 // uses WinRT's StreamSocket, as ear-tray does: the service name is built from the two
 // Bluetooth addresses and the UUID.
 
-static bool gCmfGameLag = true;  // settings.yaml: cmfBudsLowLagForSteamGames
-static int gCmfWarnAt = 10;      // settings.yaml: cmfBudsLowBatteryWarning (0 = off)
+static bool gCmfGameLag = true;  // settings.yaml: nothingEarphonesLowLagForSteamGames
+static int gCmfWarnAt = 10;      // settings.yaml: nothingEarphonesLowBatteryWarning (0 = off)
 
 typedef struct {
   bool connected;
