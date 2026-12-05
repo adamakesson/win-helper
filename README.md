@@ -336,8 +336,9 @@ of their section is hidden.
 A second tray icon, the **audio icon** (headphones), shows while Nothing/CMF earphones are
 connected or the Sennheiser BTD 700 is plugged in. Its menu holds what you switch on the
 spot and isn't stored: the earphones' noise cancellation and low lag mode (with their
-battery levels), and the BTD 700's mode. Its tooltip shows the battery levels and the
-dongle's mode. Windows 11 puts a new tray icon in the hidden overflow area (the ^ arrow) at
+battery levels), and the BTD 700's mode. With earphones connected, the icon has a battery bar under
+the headphones for the lower earbud's level (or the headphones'): yellow at 20% or less,
+red at 10% or less. Its tooltip shows the battery levels and the dongle's mode. Windows 11 puts a new tray icon in the hidden overflow area (the ^ arrow) at
 first: drag it onto the taskbar to keep it visible.
 
 ```yaml

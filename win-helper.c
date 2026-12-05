@@ -5622,11 +5622,91 @@ static NOTIFYICONDATAW gAudioNid;
 static bool gAudioShown;
 static HICON gAudioIcon;
 
-static HICON makeAudioIcon(void) {  // headphones, white or black to suit the taskbar
+static int gAudioIconKey = -2;  // what gAudioIcon shows: battery level, -1 none; +1000 on a light taskbar
+
+// Headphones, white or black to suit the taskbar. With a battery level (0-100), smaller,
+// with a battery bar under them: red at 10% or less, yellow at 20% or less.
+static HICON makeAudioIcon(int level) {
   int size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem());
-  HICON icon = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(lightTaskbar() ? 5 : 4), IMAGE_ICON, size, size,
-                                 LR_DEFAULTCOLOR);
+  bool light = lightTaskbar();
+  int res = light ? 5 : 4;
+  if (level < 0) {
+    HICON icon = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(res), IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
+    return icon ? icon : LoadIconW(NULL, IDI_APPLICATION);
+  }
+  DWORD *px = calloc((size_t)size * size, sizeof *px);  // BGRA, top row first
+  if (!px) return NULL;
+  // The headphones, at about three quarters of the size, centered at the top.
+  int hs = size * 78 / 100;
+  HICON small = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(res), IMAGE_ICON, hs, hs, LR_DEFAULTCOLOR);
+  ICONINFO ii;
+  if (small && GetIconInfo(small, &ii)) {
+    DWORD *src = calloc((size_t)hs * hs, sizeof *src);
+    BITMAPINFO bi = { 0 };
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = hs;
+    bi.bmiHeader.biHeight = -hs;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    HDC dc = GetDC(NULL);
+    if (src && GetDIBits(dc, ii.hbmColor, 0, hs, src, &bi, DIB_RGB_COLORS))
+      for (int y = 0; y < hs; y++)
+        for (int x = 0; x < hs; x++) px[y * size + x + (size - hs) / 2] = src[y * hs + x];
+    ReleaseDC(NULL, dc);
+    free(src);
+    DeleteObject(ii.hbmColor);
+    DeleteObject(ii.hbmMask);
+  }
+  if (small) DestroyIcon(small);
+  // The battery bar: an outline, filled as far as the level.
+  DWORD color = level <= 10 ? 0xFFE81123 : level <= 20 ? 0xFFFFB900 : light ? 0xFF000000 : 0xFFFFFFFF;
+  int h = size >= 20 ? 4 : 3, y0 = size - h, x0 = size / 8, x1 = size - 1 - size / 8;
+  int fill = x0 + (x1 - x0) * level / 100;
+  for (int y = y0; y < size; y++)
+    for (int x = x0; x <= x1; x++) {
+      bool edge = y == y0 || y == size - 1 || x == x0 || x == x1;
+      if (edge || x <= fill) px[y * size + x] = color;
+    }
+  // As an icon (32-bit color with alpha; an empty mask).
+  BITMAPV5HEADER bh = { 0 };
+  bh.bV5Size = sizeof bh;
+  bh.bV5Width = size;
+  bh.bV5Height = -size;
+  bh.bV5Planes = 1;
+  bh.bV5BitCount = 32;
+  bh.bV5Compression = BI_BITFIELDS;
+  bh.bV5RedMask = 0x00FF0000;
+  bh.bV5GreenMask = 0x0000FF00;
+  bh.bV5BlueMask = 0x000000FF;
+  bh.bV5AlphaMask = 0xFF000000;
+  void *bits = NULL;
+  HDC dc = GetDC(NULL);
+  HBITMAP color32 = CreateDIBSection(dc, (BITMAPINFO *)&bh, DIB_RGB_COLORS, &bits, NULL, 0);
+  ReleaseDC(NULL, dc);
+  HICON icon = NULL;
+  if (color32 && bits) {
+    memcpy(bits, px, (size_t)size * size * 4);
+    BYTE *maskBits = calloc((size_t)((size + 15) / 16 * 2) * size, 1);
+    HBITMAP mask = CreateBitmap(size, size, 1, 1, maskBits);
+    ICONINFO out = { TRUE, 0, 0, mask, color32 };
+    icon = CreateIconIndirect(&out);
+    DeleteObject(mask);
+    free(maskBits);
+  }
+  if (color32) DeleteObject(color32);
+  free(px);
   return icon ? icon : LoadIconW(NULL, IDI_APPLICATION);
+}
+
+// The level the icon shows: the lower earbud's (the one that runs out first), or the
+// headphones'; -1 if none is known.
+static int audioIconLevel(const CmfState *s) {
+  if (!s->connected) return -1;
+  if (s->left >= 0 && s->right >= 0) return s->left < s->right ? s->left : s->right;
+  if (s->left >= 0) return s->left;
+  if (s->right >= 0) return s->right;
+  return s->single;
 }
 
 static void audioTrayUpdate(void) {
@@ -5638,7 +5718,13 @@ static void audioTrayUpdate(void) {
     gAudioShown = false;
     return;
   }
-  if (!gAudioIcon) gAudioIcon = makeAudioIcon();
+  int level = audioIconLevel(&s), key = level + (lightTaskbar() ? 1000 : 0);
+  if (!gAudioIcon || key != gAudioIconKey) {
+    HICON old = gAudioIcon;
+    gAudioIcon = makeAudioIcon(level);
+    gAudioIconKey = key;
+    if (old) DestroyIcon(old);
+  }
   gAudioNid.cbSize = sizeof gAudioNid;
   gAudioNid.hWnd = gWnd;
   gAudioNid.uID = 2;
@@ -5665,13 +5751,8 @@ static void audioTrayUpdate(void) {
 }
 
 static void audioTrayRefreshIcon(void) {  // the taskbar's theme changed
-  HICON old = gAudioIcon;
-  gAudioIcon = makeAudioIcon();
-  if (gAudioShown) {
-    gAudioNid.hIcon = gAudioIcon;
-    Shell_NotifyIconW(NIM_MODIFY, &gAudioNid);
-  }
-  if (old) DestroyIcon(old);
+  gAudioIconKey = -2;
+  if (gAudioShown) audioTrayUpdate();
 }
 
 static void audioNotify(const wchar_t *title, const wchar_t *text) {  // from the audio icon if shown
