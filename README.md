@@ -287,7 +287,7 @@ Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the tray menu has a
 
 - **Battery:** left, right and case for earbuds (L, R, C), with "(charging)" where they charge; one
   level for headphones. The case only reports its level now and then (while a bud is in
-  it, or just after opening it). The levels are also in the tray icon's tooltip.
+  it, or just after opening it), and is left out while it doesn't. The levels are also in the tray icon's tooltip.
 - **Noise cancellation:** on, or noise control off. (If they're in Transparency mode, it
   shows unchecked, and turning it on switches to noise cancellation.)
 - **Low lag mode**, on or off.

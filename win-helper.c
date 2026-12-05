@@ -5600,7 +5600,8 @@ static void cmfBatteryText(const CmfState *s, wchar_t *out, size_t n) {
     if (levels[i] < 0) _snwprintf(part[i], 40, L"%ls \x2013", names[i]);
     else _snwprintf(part[i], 40, L"%ls %d%%%ls", names[i], levels[i], charging[i] ? L" (charging)" : L"");
   }
-  _snwprintf(out, n, L"%ls \x00B7 %ls \x00B7 %ls", part[0], part[1], part[2]);
+  if (s->box < 0) _snwprintf(out, n, L"%ls \x00B7 %ls", part[0], part[1]);  // the case only when it reports
+  else _snwprintf(out, n, L"%ls \x00B7 %ls \x00B7 %ls", part[0], part[1], part[2]);
 }
 
 // The buds reported something (WM_CMF_CHANGED): tooltip, low battery warning, low lag.
@@ -5639,6 +5640,7 @@ static void cmfFrame(USHORT command, const BYTE *p, int len) {
   AcquireSRWLockExclusive(&gCmfLock);
   switch (command) {
     case 0x4007: case 0xE001:  // battery: count, then (id, level | 0x80 when charging)
+      if (len >= 1) gCmf.box = -1;  // the case is only in the report while it's available
       for (int i = 0; len >= 1 && i < p[0] && 2 + i * 2 < len; i++) {
         BYTE id = p[1 + i * 2], v = p[2 + i * 2];
         int level = v & 0x7F;
