@@ -15,9 +15,8 @@ Small Windows background app with a set of tweaks for a Windows laptop:
 
 - **Three-finger drag** on Precision Touchpads: put three fingers down and move to drag
   windows or select text, as if holding the left button.
-- **The Windows keys act as Ctrl** (see [Windows key = Ctrl key](#windows-key--ctrl-key)).
-- **Key remaps**: shortcuts that send other keys, which you can change in the settings file
-  (see [Key remaps](#key-remaps)).
+- **Key remaps**: the Windows keys act as Ctrl, and shortcuts that send other keys, which
+  you can change in the settings file (see [Key remaps](#key-remaps)).
 - **Ctrl+click and Alt+click** give a plain right-click, and a three-finger drag started
   with Ctrl or Alt held is a right-button drag.
 - **Plex**: a custom icon and a dark title bar for the Plex app, Bluetooth audio that stays in sync after
@@ -56,20 +55,24 @@ Small Windows background app with a set of tweaks for a Windows laptop:
 Clément Grennerat, which I used before writing this. Win-Helper is a separate implementation
 and contains none of its code.
 
-## Windows key = Ctrl key
-
-- **Both Windows keys act as Ctrl** (the left one becomes left Ctrl, the right one right
-  Ctrl): Win+C copies, Win+W closes a tab, Win+click opens a link in a new tab, and so on.
-- Since that takes the Windows key's own role, **left Alt+W acts as the Windows key**,
-  held for as long as W is held: alone it opens Start, and with other keys it makes
-  Windows-key shortcuts (Alt+W+E opens File Explorer, Alt+W+Shift+S takes a screenshot).
-  The one exception is Alt+W+L: Windows only lets a physical Windows key lock the PC.
-
-Tray icon → **Settings** → **Windows keys as Ctrl** turns it off (`windowsKeysAsCtrl`
-in [Settings](#settings)); the Windows keys and Alt+W then work normally. It's part of
-the key remaps, so it's also off while **Key remaps** is.
-
 ## Key remaps
+
+Key remaps has two parts, turned on and off together with `keyRemapsEnabled` (tray icon →
+**Settings** → **Key remaps** → **Enabled**). Your remaps stay in the settings file while
+it's off.
+
+### Windows keys as Ctrl
+
+- **Both Windows keys act as Ctrl** (the left one as left Ctrl, the right one as right
+  Ctrl): Win+C copies, Win+W closes a tab, Win+click opens a link in a new tab, and so on.
+- **Left Alt+W acts as the Windows key**, held for as long as W is: alone it opens Start,
+  and with other keys it makes Windows-key shortcuts (Alt+W+E opens File Explorer,
+  Alt+W+Shift+S takes a screenshot). Windows only lets a physical Windows key lock the PC,
+  so Alt+W+L doesn't.
+- `keyRemapsWindowsKeysAsCtrl: false` (tray icon → **Settings** → **Windows keys as Ctrl**)
+  turns this part off: the Windows keys and Alt+W then work normally.
+
+### Shortcuts
 
 Shortcuts that send other keys instead. These are the defaults:
 
@@ -81,15 +84,12 @@ Shortcuts that send other keys instead. These are the defaults:
 | Ctrl+Shift+4 | Win+Shift+S (snip part of the screen) |
 | Ctrl+I | Ctrl+Shift+C |
 
-"Ctrl" includes the Windows keys (while they act as Ctrl). A remap only fires with exactly those modifiers
-held, the way AutoHotkey hotkeys do: Ctrl+D doesn't fire for Ctrl+Shift+D. Modifiers that
-aren't part of the keys sent are released for that moment, so Ctrl+D sends a plain Delete.
+"Ctrl" includes the Windows keys (while they act as Ctrl). A remap only fires with exactly
+those modifiers held, the way AutoHotkey hotkeys do: Ctrl+D doesn't fire for Ctrl+Shift+D.
+Modifiers that aren't part of the keys sent are released for that moment, so Ctrl+D sends
+a plain Delete.
 
-Tray icon → **Settings** → **Key remaps** → **Enabled** turns all of them off and on again, together with
-[Windows key = Ctrl key](#windows-key--ctrl-key) (`keyRemapsEnabled` in
-[Settings](#settings)). Your remaps stay in the settings file meanwhile.
-
-### Changing them
+#### Changing them
 
 The remaps are the `keyRemaps` part of the [settings file](#settings), one indented line
 each, `keys you press: keys sent instead`:
@@ -339,7 +339,7 @@ checkForUpdatesOnStart: true
 threeFingerDrag: true
 threeFingerDragJumpThreshold: 0
 keyRemapsEnabled: true
-windowsKeysAsCtrl: true
+keyRemapsWindowsKeysAsCtrl: true
 keyRemaps:
   Ctrl+D: Delete
   # ... the other key remaps
@@ -373,8 +373,8 @@ always be copied back from there.
 | `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
 | `threeFingerDrag` | Three-finger drag on or off. `true` by default |
 | `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
-| `keyRemapsEnabled` | Key remaps on or off: `windowsKeysAsCtrl` and `keyRemaps`. `true` by default |
-| `windowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows key = Ctrl key](#windows-key--ctrl-key). `true` by default |
+| `keyRemapsEnabled` | Key remaps on or off: `keyRemapsWindowsKeysAsCtrl` and `keyRemaps`, see [Key remaps](#key-remaps). `true` by default |
+| `keyRemapsWindowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows keys as Ctrl](#windows-keys-as-ctrl). `true` by default |
 | `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
 | `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
 | `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |

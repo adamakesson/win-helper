@@ -96,7 +96,7 @@
 #define DRAG_FINGERS              3      // fingers that start a drag
 static bool gThreeFingerDrag = true;      // settings.yaml: threeFingerDrag
 static volatile bool gKeyRemapsOn = true; // settings.yaml: keyRemapsEnabled
-static volatile bool gWinAsCtrl = true;   // settings.yaml: windowsKeysAsCtrl
+static volatile bool gWinAsCtrl = true;   // settings.yaml: keyRemapsWindowsKeysAsCtrl
 #define START_THRESHOLD_MM        1.0    // group movement before the button goes down
 #define RELEASE_DELAY_MS          450    // grace period to lift and re-place fingers
 #define CANCEL_MOVE_PX            2      // cursor movement during the grace period that drops immediately
@@ -1088,7 +1088,7 @@ static void sendKey(UINT vk, bool down) {
   if (vk < 256) kLog[vk] = down;
 }
 
-// Are the Windows keys Ctrl right now? (keyRemapsEnabled and windowsKeysAsCtrl)
+// Are the Windows keys Ctrl right now? (keyRemapsEnabled and keyRemapsWindowsKeysAsCtrl)
 static bool winIsCtrl(void) { return gKeyRemapsOn && gWinAsCtrl; }
 
 // Is a key physically held that makes this modifier down? (A Ctrl key, or its side's
@@ -1576,7 +1576,7 @@ static void showTrayMenu(void) {
     settingsSetBool("threeFingerDrag", gThreeFingerDrag);
   }
   if (cmd == ID_REMAPS) { gKeyRemapsOn = !gKeyRemapsOn; settingsSetBool("keyRemapsEnabled", gKeyRemapsOn); }
-  if (cmd == ID_WINCTRL) { gWinAsCtrl = !gWinAsCtrl; settingsSetBool("windowsKeysAsCtrl", gWinAsCtrl); }
+  if (cmd == ID_WINCTRL) { gWinAsCtrl = !gWinAsCtrl; settingsSetBool("keyRemapsWindowsKeysAsCtrl", gWinAsCtrl); }
   if (cmd == ID_VIDEO) {
     gVideoBacklight = !gVideoBacklight;
     settingsSetBool("keyboardBacklightOffOnFullscreenVideoPlayback", gVideoBacklight);
@@ -4448,8 +4448,9 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     }
 
     inRemaps = inColors = inBalanced = inGameModes = false;
-    if (!strcmp(key, "keyRemapsEnabled") || !strcmp(key, "windowsKeysAsCtrl")) {
-      bool isOn = key[0] == 'k';
+    if (!strcmp(key, "keyRemapsEnabled") || !strcmp(key, "keyRemapsWindowsKeysAsCtrl") || !strcmp(key, "windowsKeysAsCtrl")) {
+      if (key[0] == 'w') st->found |= FOUND_OBSOLETE;  // its name in 1.49-1.64: rewritten with the new one
+      bool isOn = !strcmp(key, "keyRemapsEnabled");
       if (!yamlBool(value, isOn ? &st->keyRemapsOn : &st->winAsCtrl)) {
         snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo);
         return false;
@@ -4726,11 +4727,11 @@ static const char kHelpBtdGames[] =
   "#   false  leave the mode alone.\n";
 static const char kHelpRemapsOn[] =
   "# Key remaps:\n"
-  "#   true   on: windowsKeysAsCtrl and keyRemaps below apply.\n"
+  "#   true   on: keyRemapsWindowsKeysAsCtrl and keyRemaps below apply.\n"
   "#   false  off: the Windows keys and all shortcuts do what they normally do. The two\n"
   "#          settings below stay as they are, for when you turn this back on.\n";
 static const char kHelpWinCtrl[] =
-  "# Windows keys (while keyRemapsEnabled is true):\n"
+  "# The Windows keys (while keyRemapsEnabled is true):\n"
   "#   true   both Windows keys work as Ctrl, like Cmd on a Mac: Win+C copies, Win+V\n"
   "#          pastes, and so on. Left Alt+W then gives you the Windows key.\n"
   "#   false  normal Windows keys, and left Alt+W is just Alt+W.\n";
@@ -4744,8 +4745,8 @@ static const char kHelpRemaps[] =
   "#     Ctrl+D: Delete\n"
   "# Writing keys:\n"
   "#   modifiers   Ctrl, Alt, Shift, Win. In the keys you press, Win can't be used, and Ctrl\n"
-  "#               also means the Windows keys while windowsKeysAsCtrl is on. Alt is the\n"
-  "#               plain Alt key: AltGr always keeps typing its characters.\n"
+  "#               also means the Windows keys while keyRemapsWindowsKeysAsCtrl is on. Alt\n"
+  "#               is the plain Alt key: AltGr always keeps typing its characters.\n"
   "#   keys        A-Z, 0-9, F1-F24, Delete, Backspace, Enter, Tab, Esc, Space, Left, Right,\n"
   "#               Up, Down, Home, End, PageUp, PageDown, Insert, PrintScreen, or a character\n"
   "#               that has its own key on your keyboard layout, like < or ´ (+ is written\n"
@@ -4843,7 +4844,7 @@ static void settingsWrite(void) {
           kHelpUpdates, gCheckUpdates ? "true" : "false");
   fprintf(f, "%s%sthreeFingerDrag: %s\n\n%sthreeFingerDragJumpThreshold: %s\n\n", kSecDrag, kHelpDrag,
           gThreeFingerDrag ? "true" : "false", kHelpJump, jump);
-  fprintf(f, "%s%skeyRemapsEnabled: %s\n\n%swindowsKeysAsCtrl: %s\n\n%s", kSecRemaps, kHelpRemapsOn,
+  fprintf(f, "%s%skeyRemapsEnabled: %s\n\n%skeyRemapsWindowsKeysAsCtrl: %s\n\n%s", kSecRemaps, kHelpRemapsOn,
           gKeyRemapsOn ? "true" : "false", kHelpWinCtrl, gWinAsCtrl ? "true" : "false", kHelpRemaps);
   AcquireSRWLockShared(&gRemapLock);
   fputs(gRemapCount ? "keyRemaps:\n" : "keyRemaps: {}\n", f);
@@ -5049,7 +5050,7 @@ static void settingsApply(Settings *st, bool userEdit) {
   gBtdGaming = st->btdGaming;
   if (btdChanged && gBtdPresent) btdApply(false);
   LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
-      "threeFingerDragJumpThreshold %.1f, %d title bar colors, %d key remaps, keyRemapsEnabled %d, windowsKeysAsCtrl %d\n",
+      "threeFingerDragJumpThreshold %.1f, %d title bar colors, %d key remaps, keyRemapsEnabled %d, keyRemapsWindowsKeysAsCtrl %d\n",
       gRunAtStartup, gRunAsAdmin, gCheckUpdates, gJumpMm, gTbAppCount, gRemapCount, gKeyRemapsOn, gWinAsCtrl);
   if (st->skipped[0]) LOG("settings: skipped %s\n", st->skipped);
   // From an older version: add missing settings (and the explanation), drop removed ones.
