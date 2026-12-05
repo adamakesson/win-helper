@@ -140,6 +140,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define TIMER_APPBAR 11
 #define TIMER_GHELPER_UP 12
 #define TIMER_BTD_WAKE 13
+#define TIMER_GAME_FRONT 14  // while a Steam game runs: is its window in front (gamepad backlight)
 #define TIMER_UPDATE_CHECK 5
 #define UPDATE_CHECK_DELAY_MS 30000  // after starting: give the network time to come up after login
 #define TASK_NAME L"Win-Helper"
@@ -3220,20 +3221,32 @@ static bool gameWindowInFront(void) {
   if (!gSteamGame || !gSteamGameDir[0]) return false;
   HWND w = GetForegroundWindow();
   DWORD pid = 0;
-  if (!w || !GetWindowThreadProcessId(w, &pid)) return false;
-  HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-  if (!p) return false;
-  wchar_t path[MAX_PATH];
-  DWORD n = MAX_PATH;
-  bool ok = QueryFullProcessImageNameW(p, 0, path, &n);
-  CloseHandle(p);
+  wchar_t path[MAX_PATH] = L"";
+  bool ok = false;
+  if (w && GetWindowThreadProcessId(w, &pid)) {
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    DWORD n = MAX_PATH;
+    if (p) {
+      ok = QueryFullProcessImageNameW(p, 0, path, &n) != 0;
+      CloseHandle(p);
+    }
+  }
   size_t len = wcslen(gSteamGameDir);
-  return ok && !_wcsnicmp(path, gSteamGameDir, len) && path[len] == L'\\';
+  bool front = ok && !_wcsnicmp(path, gSteamGameDir, len) && path[len] == L'\\';
+  static wchar_t lastPath[MAX_PATH];
+  if (gDebugOn && wcscmp(path, lastPath)) {  // the program in front changed: what it is, and whether it's the game's
+    wcscpy(lastPath, path);
+    LOG("window in front: %ls (%ls)\n", path[0] ? path : L"(couldn't tell)", front ? "the game's" : "not the game's");
+  }
+  return front;
 }
 
-// After the window in front, the running game or the gamepads changed.
+// After the window in front, the running game or the gamepads changed. While a Steam game
+// runs (and this is on), also every 2 seconds, in case a window change went unnoticed.
 static void gamepadBacklightEvaluate(void) {
   if (!gWnd) return;
+  if (gSteamGame && gGamepadBacklight && gGamepad) SetTimer(gWnd, TIMER_GAME_FRONT, 2000, NULL);
+  else KillTimer(gWnd, TIMER_GAME_FRONT);
   bool want = gGamepadBacklight && gGamepad && gameWindowInFront();
   if (want != gBacklightGame) {
     LOG("keyboard backlight %s: %s\n", want ? "off" : "back on",
@@ -6229,6 +6242,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_GHELPER_UP) { gHelperCatchUp(); return 0; }
       if (wp == TIMER_APPBAR) { KillTimer(w, TIMER_APPBAR); videoUpdate(); return 0; }
       if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); btdDevicesChanged(); return 0; }
+      if (wp == TIMER_GAME_FRONT) { gamepadBacklightEvaluate(); return 0; }
       if (wp == TIMER_BTD_WAKE) {
         KillTimer(w, TIMER_BTD_WAKE);
         if ((gBtdPresent = btdPresent())) btdApply(true);
