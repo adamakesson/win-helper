@@ -5545,18 +5545,28 @@ static void cmfQueryAll(void) {
 }
 
 // Tray menu actions (main thread). The state is updated when the buds confirm it.
+// After a change from here: the buds answer a question right away with the old state and
+// don't announce the new one, so it's shown as set and asked again 2 seconds later.
+static volatile DWORD gCmfRequeryAt;  // tick count; 0: nothing to ask again
+
 static void cmfSetAnc(int mode) {
   static const BYTE wire[3] = { 0x01, 0x07, 0x05 };
   BYTE p[3] = { 0x01, wire[mode], 0x00 };
   cmfSend(0xF00F, p, 3);
-  cmfQuery(0xC01E);
+  AcquireSRWLockExclusive(&gCmfLock);
+  gCmf.anc = mode;
+  ReleaseSRWLockExclusive(&gCmfLock);
+  gCmfRequeryAt = GetTickCount() + 2000;
   LOG("CMF Buds: noise control %d\n", mode);
 }
 
 static void cmfSetLag(bool on) {
   BYTE p[2] = { on ? 1 : 2, 0 };
   cmfSend(0xF040, p, 2);
-  cmfQuery(0xC041);
+  AcquireSRWLockExclusive(&gCmfLock);
+  gCmf.lag = on;
+  ReleaseSRWLockExclusive(&gCmfLock);
+  gCmfRequeryAt = GetTickCount() + 2000;
   LOG("CMF Buds: low lag mode %d\n", on);
 }
 
@@ -5977,6 +5987,12 @@ static DWORD WINAPI cmfThread(void *arg) {
         read = NULL;
       }
       if (GetTickCount() - lastBattery > 60000) { lastBattery = GetTickCount(); cmfQuery(0xC007); }
+      DWORD requery = gCmfRequeryAt;
+      if (requery && (LONG)(GetTickCount() - requery) >= 0) {  // after a change from here: ask again
+        gCmfRequeryAt = 0;
+        cmfQuery(0xC01E);
+        cmfQuery(0xC041);
+      }
     }
     cmfClose(&c);
     LOG("CMF Buds: disconnected\n");
