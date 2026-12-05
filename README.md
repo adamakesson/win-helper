@@ -125,7 +125,8 @@ Ctrl or Alt held is a right-button drag. This is always on.
 
 Win-Helper has a Plex icon built in, which replaces Plex's own icon in the app's
 **windows** (title bar, taskbar button, Alt+Tab) and its **shortcuts** (Start menu,
-taskbar pins, desktop) (`plexAppIcon`, on by default).
+taskbar pins, desktop) (`plexAppIcon`, on by default; tray icon → **Settings** → **Use
+custom icon**).
 
 - Turning it off gives Plex its own icon back, in its shortcuts too: Win-Helper remembers
   their original icons (`shortcut-icons.txt`), and puts them back when uninstalled. If the
@@ -273,7 +274,7 @@ btd700GamingModeForSteamGames: true
 
 - `btd700GamingModeForSteamGames`: `true` for gaming mode while a Steam game runs,
   `false` to leave the mode alone.
-- While the dongle is plugged in, the tray menu has a **BTD 700** section with its current
+- While the dongle is plugged in, the tray menu has a **Sennheiser BTD 700** section with its current
   **Mode** (asked from the dongle): High quality, Gaming (lower latency, somewhat lower
   sound quality) or Broadcast (Auracast, to any number of nearby Auracast headphones or
   speakers). A mode chosen there lasts until the next Steam game starts or ends.
@@ -329,7 +330,7 @@ soon as you save; a notification confirms them, or says what's wrong with the fi
 
 Every on/off setting can also be switched from the tray menu's **Settings** submenu, which
 changes just that value in the file (**Edit settings file** is there too). The main menu holds
-what you switch on the spot and isn't stored: G-Helper's mode and GPU, the BTD 700's mode,
+what you switch on the spot and isn't stored: G-Helper's mode and GPU, the Sennheiser BTD 700's mode,
 and the CMF Buds' controls, each shown only while that app or device is there (G-Helper
 running, the dongle plugged in, the earbuds connected). Settings has a section for every
 feature, in the same order as the file, always. Three-finger drag and key remaps each have

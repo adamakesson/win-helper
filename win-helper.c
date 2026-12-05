@@ -1493,7 +1493,7 @@ static void showTrayMenu(void) {
   if (gBtdPresent) {  // only with the dongle plugged in
     static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
     int now = btdCurrentMode();  // asked from the dongle, -1 if it didn't answer
-    addHeader(menu, L"BTD 700");
+    addHeader(menu, L"Sennheiser BTD 700");
     addChoiceLabel(menu, L"Mode:");
     for (int i = 0; i < 3; i++) addChoice(menu, ID_BTD_MODE + i, i == now, names[i]);
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -1533,7 +1533,7 @@ static void showTrayMenu(void) {
   }
   {
     addHeader(settings, L"Plex");
-    addToggle(settings, ID_PLEXICON, gPlexIcon, L"Custom icon");
+    addToggle(settings, ID_PLEXICON, gPlexIcon, L"Use custom icon");
     addToggle(settings, ID_PLEXAUDIO, gPlexAudio, L"Keep audio open while paused");
     addToggle(settings, ID_PLEXSCAN, gPlexScan, L"Scan libraries on file changes");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
@@ -1546,7 +1546,7 @@ static void showTrayMenu(void) {
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {  // always: it can be set before the dongle is plugged in
-    addHeader(settings, L"BTD 700");
+    addHeader(settings, L"Sennheiser BTD 700");
     addToggle(settings, ID_BTDGAMING, gBtdGaming, L"Gaming mode for Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
@@ -4737,7 +4737,7 @@ static const char kHelpPlexScan[] =
   "#   false  leave it to Plex.\n";
 static const char kHelpBtdMode[] =
   "# Without the dongle, this does nothing. Its mode can be switched any time from the tray\n"
-  "# menu (BTD 700 > Mode).\n"
+  "# menu (Sennheiser BTD 700 > Mode).\n"
   "\n";
 static const char kHelpBtdGames[] =
   "# The dongle's mode while a Steam game is running:\n"
