@@ -2646,6 +2646,7 @@ static void steamWindowEvent(DWORD ev, HWND w) {
 
 // A game's name in Steam, from the appmanifest file in one of its library folders.
 static wchar_t gSteamGameDir[MAX_PATH];  // the running game's install folder
+static bool gGamepad;  // a gamepad is connected (defined with the gamepad backlight code)
 
 // A game's name in Steam and its install folder (dir, if given), from the appmanifest file
 // in one of Steam's library folders.
@@ -2703,6 +2704,8 @@ static bool steamGameName(DWORD id, char *name, size_t len, wchar_t *dir) {
         snprintf(raw, sizeof raw, "%.*s", (int)(ie - iq - 1), iq + 1);
         if (MultiByteToWideChar(CP_UTF8, 0, raw, -1, install, MAX_PATH))
           _snwprintf(dir, MAX_PATH, L"%ls\\steamapps\\common\\%ls", lib, install);
+        for (wchar_t *c = dir; *c; c++)  // Steam's own path (SteamPath) uses forward slashes
+          if (*c == L'/') *c = L'\\';
       }
     }
     return true;
@@ -2765,6 +2768,8 @@ static void steamGameChanged(DWORD id) {
   if (id) {
     char name[128] = "";
     steamGameName(id, name, sizeof name, gSteamGameDir);
+    LOG("Steam game folder: %ls; gamepad: %s\n", gSteamGameDir[0] ? gSteamGameDir : L"(not found)",
+        gGamepad ? "connected" : "none");
     if (name[0]) snprintf(gSteamGameKey, sizeof gSteamGameKey, "%s", name);
     else snprintf(gSteamGameKey, sizeof gSteamGameKey, "%lu", id);
     LOG("Steam game started: \"%s\" (app ID %lu)\n", name, id);
@@ -3231,6 +3236,8 @@ static void gamepadBacklightEvaluate(void) {
   if (!gWnd) return;
   bool want = gGamepadBacklight && gGamepad && gameWindowInFront();
   if (want != gBacklightGame) {
+    LOG("keyboard backlight %s: %s\n", want ? "off" : "back on",
+        want ? "the Steam game's window is in front, with a gamepad" : "no Steam game window in front with a gamepad");
     gBacklightGame = want;
     backlightUpdate();
   }
