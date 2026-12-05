@@ -5666,14 +5666,17 @@ static HICON makeAudioIcon(int level) {
     DeleteObject(ii.hbmMask);
   }
   if (small) DestroyIcon(small);
-  // The battery bar: an outline, filled as far as the level.
+  // Low battery: the whole icon yellow or red (the headphones keep their edges' alpha).
   DWORD color = level <= 10 ? 0xFFE81123 : level <= 20 ? 0xFFFFB900 : light ? 0xFF000000 : 0xFFFFFFFF;
+  if (level <= 20)
+    for (int i = 0; i < size * size; i++)
+      if (px[i] >> 24) px[i] = (px[i] & 0xFF000000) | (color & 0x00FFFFFF);
+  // The battery bar: filled as far as the level (no outline).
   int x0 = size / 8, x1 = size - 1 - size / 8;
   int fill = x0 + (x1 - x0) * level / 100;
   for (int y = y0; y < size; y++)
     for (int x = x0; x <= x1; x++) {
-      bool edge = y == y0 || y == size - 1 || x == x0 || x == x1;
-      if (edge || x <= fill) px[y * size + x] = color;
+      if (x <= fill && level > 0) px[y * size + x] = color;
     }
   // As an icon (32-bit color with alpha; an empty mask).
   BITMAPV5HEADER bh = { 0 };
