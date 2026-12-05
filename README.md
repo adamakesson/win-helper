@@ -293,7 +293,8 @@ While CMF Buds are connected to the laptop, the tray menu has a section for them
 - **Battery:** left, right and case, with "(charging)" where they charge. The case only
   reports its level now and then (while a bud is in it, or just after opening it). The
   levels are also in the tray icon's tooltip.
-- **Noise control:** Noise cancellation, Transparency or Off.
+- **Noise cancellation:** on, or noise control off. (If the earbuds are in Transparency
+  mode, it shows unchecked, and turning it on switches to noise cancellation.)
 - **Spatial audio**, **Ultra Bass** (at the level last set) and **Low lag mode**, on or off.
 - **Low lag mode during Steam games** (`cmfBudsLowLagForSteamGames`, on by default): low
   lag mode turns on when a Steam game starts and off again when it ends. If you turn it

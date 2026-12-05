@@ -5961,10 +5961,7 @@ static void cmfMenu(HMENU menu) {
   cmfBatteryText(&s, battery, 96);
   addHeader(menu, s.name);
   addHeader(menu, battery);
-  addChoiceLabel(menu, L"Noise control:");
-  addChoice(menu, ID_CMF_ANC + CMF_ANC_ON, s.anc == CMF_ANC_ON, L"Noise cancellation");
-  addChoice(menu, ID_CMF_ANC + CMF_ANC_TRANSPARENCY, s.anc == CMF_ANC_TRANSPARENCY, L"Transparency");
-  addChoice(menu, ID_CMF_ANC + CMF_ANC_OFF, s.anc == CMF_ANC_OFF, L"Off");
+  addToggle(menu, ID_CMF_ANC, s.anc == CMF_ANC_ON, L"Noise cancellation");  // off: noise control off
   addToggle(menu, ID_CMF_SPATIAL, s.spatial == 1, L"Spatial audio");
   addToggle(menu, ID_CMF_BASS, s.bass == 1, L"Ultra Bass");
   addToggle(menu, ID_CMF_LAG, s.lag == 1, L"Low lag mode");
@@ -5975,7 +5972,7 @@ static void cmfMenu(HMENU menu) {
 static void cmfMenuCommand(int cmd) {
   CmfState s = cmfState();
   if (!s.connected) return;
-  if (cmd >= ID_CMF_ANC && cmd <= ID_CMF_ANC + 2) cmfSetAnc(cmd - ID_CMF_ANC);
+  if (cmd == ID_CMF_ANC) cmfSetAnc(s.anc == CMF_ANC_ON ? CMF_ANC_OFF : CMF_ANC_ON);  // (transparency: on)
   if (cmd == ID_CMF_SPATIAL) cmfSetSpatial(s.spatial != 1);
   if (cmd == ID_CMF_BASS) cmfSetBass(s.bass != 1);
   if (cmd == ID_CMF_LAG) cmfToggleLag();
