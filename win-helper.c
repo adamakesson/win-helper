@@ -1534,7 +1534,7 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_PLEXAUDIO, gPlexAudio, L"Keep audio open while paused");
     addToggle(settings, ID_PLEXSCAN, gPlexScan, L"Scan libraries on file changes");
     addToggle(settings, ID_PLEXDARK, plexDarkBar(), L"Dark title bar");
-    addToggle(settings, ID_PLEXICON, gPlexIcon, L"Use custom icon");
+    addToggle(settings, ID_PLEXICON, gPlexIcon, L"Custom icon");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {  // always: it can be set before the dongle is plugged in

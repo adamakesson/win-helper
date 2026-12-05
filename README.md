@@ -170,8 +170,8 @@ gHelperSteamGameModes:
 
 Win-Helper has a Plex icon built in, which replaces Plex's own icon in the app's
 **windows** (title bar, taskbar button, Alt+Tab) and its **shortcuts** (Start menu,
-taskbar pins, desktop) (`plexAppIcon`, on by default; tray icon → **Settings** → **Use
-custom icon**).
+taskbar pins, desktop) (`plexAppIcon`, on by default; tray icon → **Settings** →
+**Custom icon**).
 
 - Turning it off gives Plex its own icon back, in its shortcuts too: Win-Helper remembers
   their original icons (`shortcut-icons.txt`), and puts them back when uninstalled. If the
