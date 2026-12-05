@@ -1430,8 +1430,6 @@ static void plexDarkBarToggle(void);
 static void btdApply(bool full);
 static bool cmfMenu(HMENU menu);            // the CMF Buds section, while they're connected
 static void cmfMenuCommand(int cmd);
-static bool cmfConnected(void);
-static const wchar_t *cmfName(void);
 static void cmfGameUpdate(void);
 
 
@@ -1543,7 +1541,7 @@ static void showTrayMenu(void) {
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {
-    addHeader(settings, cmfConnected() ? cmfName() : L"Nothing/CMF earphones");
+    addHeader(settings, L"Nothing/CMF earphones");
     addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
@@ -5588,7 +5586,7 @@ static void cmfToggleLag(void) {
   cmfSetLag(on);
 }
 
-// "Left 80% · Right 75% · Case 40% (charging)", or for headphones "Battery 80%"
+// "L 80% · R 75% · C 40% (charging)", or for headphones "Battery 80%"
 static void cmfBatteryText(const CmfState *s, wchar_t *out, size_t n) {
   if (s->left < 0 && s->right < 0 && s->single >= 0) {
     _snwprintf(out, n, L"Battery %d%%%ls", s->single, s->singleCharging ? L" (charging)" : L"");
@@ -5597,7 +5595,7 @@ static void cmfBatteryText(const CmfState *s, wchar_t *out, size_t n) {
   wchar_t part[3][40];
   const int levels[3] = { s->left, s->right, s->box };
   const bool charging[3] = { s->leftCharging, s->rightCharging, s->boxCharging };
-  static const wchar_t *const names[3] = { L"Left", L"Right", L"Case" };
+  static const wchar_t *const names[3] = { L"L", L"R", L"C" };
   for (int i = 0; i < 3; i++) {
     if (levels[i] < 0) _snwprintf(part[i], 40, L"%ls \x2013", names[i]);
     else _snwprintf(part[i], 40, L"%ls %d%%%ls", names[i], levels[i], charging[i] ? L" (charging)" : L"");
@@ -5995,22 +5993,18 @@ static void cmfUpdate(void) {  // at startup
 static void cmfDevicesChanged(void) { if (gCmfWake) SetEvent(gCmfWake); }
 
 // The tray menu's section (main thread).
-static bool cmfConnected(void) { return cmfState().connected; }
-
-static const wchar_t *cmfName(void) {
-  static wchar_t name[64];
-  CmfState s = cmfState();
-  wcscpy(name, s.name);
-  return name;
-}
-
 static bool cmfMenu(HMENU menu) {
   CmfState s = cmfState();
   if (!s.connected) return false;
   wchar_t battery[96];
   cmfBatteryText(&s, battery, 96);
-  addHeader(menu, s.name);
-  addHeader(menu, battery);
+  addHeader(menu, L"Nothing/CMF earphones");
+  wchar_t name[72];
+  _snwprintf(name, 72, L"    %ls", s.name);  // indented under the header, like the battery line
+  addHeader(menu, name);
+  wchar_t line[110];
+  _snwprintf(line, 110, L"    %ls", battery);
+  addHeader(menu, line);
   // Only what the device has reported (so supports).
   if (s.anc >= 0) addToggle(menu, ID_CMF_ANC, s.anc == CMF_ANC_ON, L"Noise cancellation");  // off: noise control off
   if (s.lag >= 0) addToggle(menu, ID_CMF_LAG, s.lag == 1, L"Low lag mode");
