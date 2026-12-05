@@ -26,9 +26,10 @@ Small Windows background app with a set of tweaks for a Windows laptop:
   (see [Keyboard backlight](#keyboard-backlight)).
 - **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
   mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
-- **CMF Buds 2**: battery levels, noise control, spatial audio, Ultra Bass and low lag mode
-  from the tray menu, low lag mode during Steam games, and a low battery warning
-  (see [CMF Buds 2](#cmf-buds-2)).
+- **Nothing / CMF audio**: battery levels, noise cancellation and low lag mode for Nothing
+  and CMF earbuds and headphones from the tray menu, low lag mode during Steam games, and a
+  low battery warning
+  (see [Nothing / CMF audio](#nothing--cmf-audio)).
 
 ## Three-finger drag
 
@@ -278,29 +279,34 @@ sennheiserBtd700GamingModeForSteamGames: true
   protocol details come from [btd700ctl](https://github.com/sobalap/btd700ctl) by sobalap,
   a Linux driver for the dongle; Win-Helper's code is its own.
 
-## CMF Buds 2
+## Nothing / CMF audio
 
-While CMF Buds are connected to the laptop, the tray menu has a section for them:
+While Nothing or CMF earbuds or headphones are connected to the laptop (CMF Buds, Buds Pro,
+Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the tray menu has a section for them,
+named after the device:
 
-- **Battery:** left, right and case, with "(charging)" where they charge. The case only
-  reports its level now and then (while a bud is in it, or just after opening it). The
-  levels are also in the tray icon's tooltip.
-- **Noise cancellation:** on, or noise control off. (If the earbuds are in Transparency
-  mode, it shows unchecked, and turning it on switches to noise cancellation.)
-- **Spatial audio**, **Ultra Bass** (at the level last set) and **Low lag mode**, on or off.
+- **Battery:** left, right and case for earbuds, with "(charging)" where they charge; one
+  level for headphones. The case only reports its level now and then (while a bud is in
+  it, or just after opening it). The levels are also in the tray icon's tooltip.
+- **Noise cancellation:** on, or noise control off. (If they're in Transparency mode, it
+  shows unchecked, and turning it on switches to noise cancellation.)
+- **Low lag mode**, on or off.
 - **Low lag mode during Steam games** (`cmfBudsLowLagForSteamGames`, on by default): low
   lag mode turns on when a Steam game starts and off again when it ends. If you turn it
   off during a game, it stays off until the game ends.
 - **Low battery warning** (`cmfBudsLowBatteryWarning`, `10` by default, `0` for off): a
-  notification when the left or right earbud drops to that percentage, once until it has
-  been charged above it again.
+  notification when an earbud (or the headphones) drops to that percentage, once until it
+  has been charged above it again.
 
-The menu always shows what the earbuds report, including changes made on the earbuds or in
-the Nothing X app; the earbuds remember their own settings. Win-Helper talks to them over
-their Bluetooth control channel, the one the Nothing X app uses. The protocol details come
-from the open-source projects [ear-tray](https://github.com/Vadim-Karpenko/ear-tray) and
-[cmfpc](https://github.com/jainharshall/cmf); Win-Helper's code is its own. Another app that
-keeps the same channel open (such as Attune) can keep Win-Helper from connecting.
+Noise cancellation and low lag mode only show once the device has reported them, so a
+model without them doesn't get them. The menu always shows what the device reports,
+including changes made on it or in the Nothing X app; the device remembers its own
+settings. Win-Helper talks to it over its Bluetooth control channel, the one the Nothing X
+app uses. The protocol details come from the open-source projects
+[ear-tray](https://github.com/Vadim-Karpenko/ear-tray) and
+[cmfpc](https://github.com/jainharshall/cmf); Win-Helper's code is its own. Tested with CMF
+Buds 2. Another app that keeps the same channel open (such as Attune) can keep Win-Helper
+from connecting.
 
 ## Setup
 
@@ -324,8 +330,8 @@ soon as you save; a notification confirms them, or says what's wrong with the fi
 
 Every on/off setting can also be switched from the tray menu's **Settings** submenu, which
 changes just that value in the file (**Edit settings file** is there too). The main menu holds
-what you switch on the spot and isn't stored: the Sennheiser BTD 700's mode and the CMF
-Buds' controls, each shown only while the device is there (the dongle plugged in, the
+what you switch on the spot and isn't stored: the Sennheiser BTD 700's mode and the Nothing /
+CMF earbuds' or headphones' controls, each shown only while the device is there (the dongle plugged in, the
 earbuds connected). Settings has a section for every
 feature, in the same order as the file, always. Three-finger drag and key remaps each have
 an **Enabled** item; while it's off, the rest of their section is hidden.
@@ -388,7 +394,7 @@ always be copied back from there.
 | `plexDarkBarColor` | A dark title bar for the Plex app, see [Dark title bar](#dark-title-bar). `true` by default |
 | `plexAppIcon` | Win-Helper's Plex icon for the Plex app, see [Custom icon](#custom-icon). `true` by default |
 | `sennheiserBtd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
-| `cmfBudsLowLagForSteamGames` | CMF Buds' low lag mode during Steam games, see [CMF Buds 2](#cmf-buds-2). `true` by default |
+| `cmfBudsLowLagForSteamGames` | CMF Buds' low lag mode during Steam games, see [Nothing / CMF audio](#nothing--cmf-audio). `true` by default |
 | `cmfBudsLowBatteryWarning` | Notify when an earbud drops to this percentage. `10` by default, `0` for off |
 
 ## Debug mode

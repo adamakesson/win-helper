@@ -169,9 +169,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define ID_ALTCLICK 132
 #define ID_PLEXDARK 133
 #define ID_CMF_FIRST 150
-#define ID_CMF_ANC 150   // 150-152: noise control
-#define ID_CMF_SPATIAL 153
-#define ID_CMF_BASS 154
+#define ID_CMF_ANC 150   // noise cancellation
 #define ID_CMF_LAG 155
 #define ID_CMF_GAMELAG 156
 #define ID_CMF_LAST 156
@@ -1545,7 +1543,7 @@ static void showTrayMenu(void) {
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {
-    addHeader(settings, cmfConnected() ? cmfName() : L"CMF Buds 2");
+    addHeader(settings, cmfConnected() ? cmfName() : L"Nothing / CMF audio");
     addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
@@ -4596,7 +4594,7 @@ static const char kSecPlex[] =
   "\n";
 static const char kSecCmf[] =
   "# ======================================================================================\n"
-  "# CMF Buds 2\n"
+  "# Nothing / CMF audio\n"
   "# ======================================================================================\n"
   "\n";
 static const char kSecSteam[] =
@@ -4692,15 +4690,15 @@ static const char kHelpPlexIcon[] =
   "#   false  Plex's own icon.\n";
 static const char kHelpCmfLag[] =
   "# Low lag mode while a Steam game is running:\n"
-  "#   true   the earbuds' low lag mode is turned on when a Steam game starts, so sound keeps\n"
-  "#          up better with the picture, and off again when it ends. Only while the earbuds\n"
-  "#          are connected to this PC.\n"
+  "#   true   the earbuds' or headphones' low lag mode is turned on when a Steam game starts,\n"
+  "#          so sound keeps up better with the picture, and off again when it ends. Only\n"
+  "#          while they're connected to this PC, and if they have low lag mode.\n"
   "#   false  leave it alone.\n";
 static const char kHelpCmfWarn[] =
   "# Low battery warning:\n"
   "#   0         off.\n"
-  "#   a number  a percentage, like 10: a notification when the left or right earbud drops to\n"
-  "#             this level or below.\n";
+  "#   a number  a percentage, like 10: a notification when the left or right earbud (or the\n"
+  "#             headphones) drop to this level or below.\n";
 static const char kHelpPlexColor[] =
   "# Title bar for the Plex app (Plex.exe), which keeps a light title bar in dark mode:\n"
   "#   true   dark gray (#1C1C1C), with white text and buttons. Windows 11 only.\n"
@@ -5460,14 +5458,15 @@ static void cleanUpdateDownloads(void) {
   }
 }
 
-// ---------------------------------------------------------------- CMF Buds 2
+// ---------------------------------------------------------------- Nothing and CMF audio
 //
-// Nothing / CMF earbuds have a control channel: a Bluetooth serial (RFCOMM) service,
-// UUID aeac4a03-dff5-498f-843a-34487cf133eb, used by the Nothing X app. While CMF Buds are
-// connected to this PC, a thread of their own keeps it open: battery levels for the tray
-// menu, its tooltip and the low battery warning, and the noise control, spatial audio,
-// Ultra Bass and low lag mode items. "cmfBudsLowLagForSteamGames" turns low lag mode on
-// during Steam games.
+// Nothing and CMF earbuds and headphones have a control channel: a Bluetooth serial
+// (RFCOMM) service, UUID aeac4a03-dff5-498f-843a-34487cf133eb, used by the Nothing X app.
+// While one is connected to this PC (found by its name: "CMF ...", "Nothing ...", or the
+// older "Ear (...)"), a thread of its own keeps it open: battery levels for the tray menu,
+// its tooltip and the low battery warning, and the noise cancellation and low lag mode
+// items (shown only once the device has reported them). "cmfBudsLowLagForSteamGames"
+// turns low lag mode on during Steam games.
 // The protocol, as worked out by others (ear-web, ear-tray, cmfpc): frames
 //   55 60 01 | command (2, LE) | payload length (2, LE) | operation ID | payload | CRC-16/MODBUS (2, LE)
 // The buds don't put a CRC on their own frames. A reply has the request's command with the top bit cleared (C007 -> 4007); the buds
@@ -5482,11 +5481,10 @@ static int gCmfWarnAt = 10;      // settings.yaml: cmfBudsLowBatteryWarning (0 =
 typedef struct {
   bool connected;
   wchar_t name[64];
-  int left, right, box;             // battery %, -1 not known
-  bool leftCharging, rightCharging, boxCharging;
+  int left, right, box, single;     // battery %, -1 not known (single: headphones)
+  bool leftCharging, rightCharging, boxCharging, singleCharging;
   int anc;                          // CMF_ANC_*, -1 not known
-  int spatial, bass, lag;           // 0/1, -1 not known
-  int bassWire;                     // the Ultra Bass level as the buds report it
+  int lag;                          // 0/1, -1 not known
 } CmfState;
 #define CMF_ANC_ON 0
 #define CMF_ANC_TRANSPARENCY 1
@@ -5498,7 +5496,7 @@ static HANDLE gCmfWake;  // devices changed, or something to send
 static BYTE gCmfQueue[CMF_QUEUE][32];
 static int gCmfQueueLen[CMF_QUEUE], gCmfQueueCount;
 static bool gCmfLagByUs, gCmfLagUserOff;  // low lag turned on here for a game; turned off by hand during it
-static bool gCmfWarned[2];                // the low battery warning was shown (left, right)
+static bool gCmfWarned[3];                // the low battery warning was shown (left, right, single)
 
 static CmfState cmfState(void) {
   AcquireSRWLockShared(&gCmfLock);
@@ -5542,8 +5540,6 @@ static void cmfQuery(USHORT command) { cmfSend(command, NULL, 0); }
 static void cmfQueryAll(void) {
   cmfQuery(0xC007);  // battery
   cmfQuery(0xC01E);  // noise control
-  cmfQuery(0xC04F);  // spatial audio
-  cmfQuery(0xC04E);  // Ultra Bass
   cmfQuery(0xC041);  // low lag mode
 }
 
@@ -5554,21 +5550,6 @@ static void cmfSetAnc(int mode) {
   cmfSend(0xF00F, p, 3);
   cmfQuery(0xC01E);
   LOG("CMF Buds: noise control %d\n", mode);
-}
-
-static void cmfSetSpatial(bool on) {
-  BYTE p[2] = { on ? 1 : 0, 0 };  // 1,0 = fixed spatial audio
-  cmfSend(0xF052, p, 2);
-  cmfQuery(0xC04F);
-  LOG("CMF Buds: spatial audio %d\n", on);
-}
-
-static void cmfSetBass(bool on) {
-  CmfState s = cmfState();
-  BYTE p[2] = { on ? 1 : 0, (BYTE)(s.bassWire > 0 ? s.bassWire : 6) };  // its level as it was (6: level 3)
-  cmfSend(0xF051, p, 2);
-  cmfQuery(0xC04E);
-  LOG("CMF Buds: Ultra Bass %d\n", on);
 }
 
 static void cmfSetLag(bool on) {
@@ -5604,8 +5585,12 @@ static void cmfToggleLag(void) {
   cmfSetLag(on);
 }
 
-// "Left 80% · Right 75% · Case 40% (charging)"
+// "Left 80% · Right 75% · Case 40% (charging)", or for headphones "Battery 80%"
 static void cmfBatteryText(const CmfState *s, wchar_t *out, size_t n) {
+  if (s->left < 0 && s->right < 0 && s->single >= 0) {
+    _snwprintf(out, n, L"Battery %d%%%ls", s->single, s->singleCharging ? L" (charging)" : L"");
+    return;
+  }
   wchar_t part[3][40];
   const int levels[3] = { s->left, s->right, s->box };
   const bool charging[3] = { s->leftCharging, s->rightCharging, s->boxCharging };
@@ -5628,18 +5613,20 @@ static void cmfChanged(void) {
     wcscpy(gNid.szTip, L"Win-Helper");
   }
   if (gNid.hWnd) Shell_NotifyIconW(NIM_MODIFY, &gNid);
-  const int levels[2] = { s.left, s.right };
-  const bool charging[2] = { s.leftCharging, s.rightCharging };
-  static const wchar_t *const sides[2] = { L"left", L"right" };
-  for (int i = 0; i < 2 && s.connected; i++) {
+  const int levels[3] = { s.left, s.right, s.single };
+  const bool charging[3] = { s.leftCharging, s.rightCharging, s.singleCharging };
+  static const wchar_t *const sides[3] = { L"The left earbud", L"The right earbud", L"The battery" };
+  for (int i = 0; i < 3 && s.connected; i++) {
     if (levels[i] < 0) continue;
     if (charging[i] || levels[i] > gCmfWarnAt) { gCmfWarned[i] = false; continue; }
     if (gCmfWarnAt > 0 && !gCmfWarned[i]) {
       gCmfWarned[i] = true;
       wchar_t msg[128];
-      _snwprintf(msg, 128, L"The %ls earbud is at %d%%.", sides[i], levels[i]);
-      trayNotify(L"CMF Buds battery low", msg);
-      LOG("CMF Buds: %ls earbud at %d%%: warned\n", sides[i], levels[i]);
+      _snwprintf(msg, 128, L"%ls is at %d%%.", sides[i], levels[i]);
+      wchar_t title[96];
+      _snwprintf(title, 96, L"%ls: battery low", s.name);
+      trayNotify(title, msg);
+      LOG("CMF Buds: %ls at %d%%: warned\n", sides[i], levels[i]);
     }
   }
   cmfGameUpdate();
@@ -5658,17 +5645,11 @@ static void cmfFrame(USHORT command, const BYTE *p, int len) {
         if (id == 2) { gCmf.left = level; gCmf.leftCharging = charging; }
         if (id == 3) { gCmf.right = level; gCmf.rightCharging = charging; }
         if (id == 4) { gCmf.box = level; gCmf.boxCharging = charging; }
+        if (id != 2 && id != 3 && id != 4) { gCmf.single = level; gCmf.singleCharging = charging; }  // headphones
       }
       break;
     case 0x401E: case 0xE003:  // noise control: 01, mode
       if (len >= 2) gCmf.anc = p[1] == 0x07 ? CMF_ANC_TRANSPARENCY : p[1] == 0x05 ? CMF_ANC_OFF : p[1] >= 1 && p[1] <= 4 ? CMF_ANC_ON : -1;
-      break;
-    case 0x404F:  // spatial audio: mode, head tracking
-      if (len >= 1) gCmf.spatial = p[0] != 0;
-      break;
-    case 0x404E:  // Ultra Bass: on, level * 2
-      if (len >= 1) gCmf.bass = p[0] == 1;
-      if (len >= 2 && p[1]) gCmf.bassWire = p[1];
       break;
     case 0x4041:  // low lag mode: 1 on, 2 off
       if (len >= 1) gCmf.lag = p[0] == 1;
@@ -5880,7 +5861,8 @@ static bool cmfFind(BLUETOOTH_ADDRESS *address, wchar_t *name) {
   bool found = false;
   if (!f) return false;
   do {
-    if (di.fConnected && !_wcsnicmp(di.szName, L"CMF Buds", 8)) {
+    if (di.fConnected && (!_wcsnicmp(di.szName, L"CMF ", 4) || !_wcsnicmp(di.szName, L"Nothing ", 8) ||
+                          !_wcsnicmp(di.szName, L"Ear (", 5))) {
       *address = di.Address;
       _snwprintf(name, 64, L"%ls", di.szName);
       found = true;
@@ -5922,7 +5904,7 @@ static void cmfReceive(const BYTE *data, int n) {
 static void cmfSetConnected(bool connected, const wchar_t *name) {
   AcquireSRWLockExclusive(&gCmfLock);
   memset(&gCmf, 0, sizeof gCmf);
-  gCmf.left = gCmf.right = gCmf.box = gCmf.anc = gCmf.spatial = gCmf.bass = gCmf.lag = -1;
+  gCmf.left = gCmf.right = gCmf.box = gCmf.single = gCmf.anc = gCmf.lag = -1;
   gCmf.connected = connected;
   if (name) _snwprintf(gCmf.name, 64, L"%ls", name);
   gCmfQueueCount = 0;
@@ -6026,10 +6008,9 @@ static bool cmfMenu(HMENU menu) {
   cmfBatteryText(&s, battery, 96);
   addHeader(menu, s.name);
   addHeader(menu, battery);
-  addToggle(menu, ID_CMF_ANC, s.anc == CMF_ANC_ON, L"Noise cancellation");  // off: noise control off
-  addToggle(menu, ID_CMF_SPATIAL, s.spatial == 1, L"Spatial audio");
-  addToggle(menu, ID_CMF_BASS, s.bass == 1, L"Ultra Bass");
-  addToggle(menu, ID_CMF_LAG, s.lag == 1, L"Low lag mode");
+  // Only what the device has reported (so supports).
+  if (s.anc >= 0) addToggle(menu, ID_CMF_ANC, s.anc == CMF_ANC_ON, L"Noise cancellation");  // off: noise control off
+  if (s.lag >= 0) addToggle(menu, ID_CMF_LAG, s.lag == 1, L"Low lag mode");
   return true;
 }
 
@@ -6037,8 +6018,6 @@ static void cmfMenuCommand(int cmd) {
   CmfState s = cmfState();
   if (!s.connected) return;
   if (cmd == ID_CMF_ANC) cmfSetAnc(s.anc == CMF_ANC_ON ? CMF_ANC_OFF : CMF_ANC_ON);  // (transparency: on)
-  if (cmd == ID_CMF_SPATIAL) cmfSetSpatial(s.spatial != 1);
-  if (cmd == ID_CMF_BASS) cmfSetBass(s.bass != 1);
   if (cmd == ID_CMF_LAG) cmfToggleLag();
 }
 // ---------------------------------------------------------------- window plumbing
