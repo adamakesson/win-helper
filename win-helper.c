@@ -159,7 +159,6 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltClickAsRi
 #define ID_UPDATE 105
 #define ID_AUTOUPDATE 107
 #define ID_ABOUT 108
-#define ID_BTD_MODE 110  // 110-112: the BTD 700 modes
 #define ID_DRAG 120      // the setting toggles
 #define ID_WINCTRL 122
 #define ID_VIDEO 123
@@ -187,7 +186,6 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltClickAsRi
 #define WM_SEND_COMBO (WM_APP + 7)
 #define WM_CMF_CHANGED (WM_APP + 11)  // from the CMF Buds thread: their state changed
 #define WM_AUDIO_TRAY (WM_APP + 12)   // the audio icon (earphones, BTD 700) was clicked
-#define WM_AUDIO_CHANGED (WM_APP + 13)  // from the BTD 700 thread: its mode is known or changed
 #define WM_PAD_TRAY (WM_APP + 14)     // the gamepad icon was clicked
 #define WM_WATCH_UPDATE (WM_APP + 10)  // update the window notifications (not from inside one of them)  // to the remap thread: wParam key, lParam KM_* modifiers
 #define UPDATE_API L"https://api.github.com/repos/adamakesson/win-helper/releases/latest"
@@ -1449,26 +1447,15 @@ static void cmfGameUpdate(void);         // the audio icon: shown while earphone
 
 
 
-// Menu items: a header (dimmed text), an on/off item, and a choice (with a dot when chosen).
+// Menu items: a header (dimmed text), a line of information and an on/off item.
 static void addHeader(HMENU menu, const wchar_t *text) { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text); }
 
-// The label above a set of choices ("Mode:"): normal text, so an ordinary item (a disabled
-// one is dimmed in themed menus); clicking it only closes the menu (command 0).
-static void addChoiceLabel(HMENU menu, const wchar_t *text) { AppendMenuW(menu, MF_STRING, 0, text); }
+// A line of information under a header (a device's battery): normal text, so an ordinary
+// item (a disabled one is dimmed in themed menus); clicking it only closes the menu (command 0).
+static void addInfo(HMENU menu, const wchar_t *text) { AppendMenuW(menu, MF_STRING, 0, text); }
 
 static void addToggle(HMENU menu, UINT id, bool on, const wchar_t *text) {
   AppendMenuW(menu, MF_STRING | (on ? MF_CHECKED : 0), id, text);
-}
-
-static void addChoice(HMENU menu, UINT id, bool chosen, const wchar_t *text) {
-  wchar_t indented[80];  // indented under their header
-  _snwprintf(indented, 80, L"    %ls", text);
-  AppendMenuW(menu, MF_STRING | (chosen ? MF_CHECKED : 0), id, indented);
-  MENUITEMINFOW mi = { 0 };
-  mi.cbSize = sizeof mi;
-  mi.fMask = MIIM_FTYPE;
-  mi.fType = MFT_STRING | MFT_RADIOCHECK;
-  SetMenuItemInfoW(menu, id, FALSE, &mi);
 }
 
 // ---------------------------------------------------------------- tray menu tooltips
@@ -1504,9 +1491,6 @@ static const char *tipText(UINT id) {
     case ID_QUIT: return "Close Win-Helper until you start it again.";
     case ID_CMF_ANC: return "Noise cancellation on, or noise control off.";
     case ID_CMF_LAG: return "Lower audio latency, so sound keeps up better with the picture.";
-    case ID_BTD_MODE: return "The best sound quality.";
-    case ID_BTD_MODE + 1: return "Low latency, so sound keeps up with the picture.";
-    case ID_BTD_MODE + 2: return "Broadcasts the sound (Auracast), so several headphones can listen at once.";
   }
   return NULL;
 }
@@ -3420,11 +3404,6 @@ static bool gBtdGaming = true;                        // settings.yaml: sennheis
 static HANDLE gBtdWake;
 static volatile LONG gBtdWanted = -1;                 // the mode to set (-1: nothing to do, -2: keep the mode)
 static bool gBtdGameSet;                              // gaming mode was set here for a game
-static volatile LONG gBtdKnownMode = -1;              // the dongle's mode as last read or set (audio icon tooltip)
-
-static void btdKnow(int mode) {
-  if (InterlockedExchange(&gBtdKnownMode, mode) != mode && gWnd) PostMessageW(gWnd, WM_AUDIO_CHANGED, 0, 0);
-}
 static volatile LONG gBtdFull;                        // also the connection type (the dongle just appeared)
 static bool gBtdPresent;
 
@@ -3498,19 +3477,6 @@ static bool btdCommand(HANDLE h, USHORT outLen, USHORT inLen, BYTE cmd, const BY
   return btdCommandWait(h, outLen, inLen, cmd, args, argLen, resp, 2000);
 }
 
-// The dongle's mode right now, for the tray menu (-1 if it doesn't answer quickly).
-static int btdCurrentMode(void) {
-  USHORT outLen = 0, inLen = 0;
-  HANDLE h = btdOpen(&outLen, &inLen);
-  if (h == INVALID_HANDLE_VALUE) return -1;
-  BYTE resp[64] = { 0 };
-  int mode = btdCommandWait(h, outLen, inLen, 0x01 /* get audio mode */, NULL, 0, resp, 300) && resp[3] >= 2 ? resp[4] : -1;
-  CloseHandle(h);
-  mode = mode >= 0 && mode <= 2 ? mode : -1;
-  if (mode >= 0) btdKnow(mode);
-  return mode;
-}
-
 static DWORD WINAPI btdThread(void *arg) {
   (void)arg;
   for (;;) {
@@ -3526,7 +3492,6 @@ static DWORD WINAPI btdThread(void *arg) {
     if (btdCommand(h, outLen, inLen, 0x01 /* get audio mode */, NULL, 0, resp) && resp[3] >= 2) {
       curMode = resp[4];
       transport = resp[5];
-      if (curMode >= 0 && curMode <= 2) btdKnow(curMode);
     }
     int wantTransport = transport;  // the connection type stays as the dongle has it
     if (wantTransport < BTD_CONNECTION_CLASSIC || wantTransport > BTD_CONNECTION_LE) wantTransport = BTD_CONNECTION_CLASSIC;
@@ -3536,7 +3501,6 @@ static DWORD WINAPI btdThread(void *arg) {
     } else {
       BYTE args[2] = { (BYTE)mode, (BYTE)wantTransport };
       bool ok = btdCommand(h, outLen, inLen, 0x02 /* set audio mode */, args, 2, NULL);
-      if (ok) btdKnow(mode);
       LOG("BTD 700: %s, %s connection%s\n", kBtdModes[mode], wantTransport == BTD_CONNECTION_LE ? "LE Audio" : "classic",
           ok ? "" : " (no answer)");
     }
@@ -3566,13 +3530,6 @@ static void btdApply(bool full) {
 
 static void settingsSetValue(const char *name, const char *value);
 
-// Tray menu: a mode now (not stored; the next Steam game starting or ending sets it again).
-static void btdSetNow(int mode) {
-  if (!gWnd || !gBtdWake) return;
-  InterlockedExchange(&gBtdWanted, mode);
-  SetEvent(gBtdWake);
-}
-
 // Is the dongle plugged in? (cheap: the device list, not opening it)
 static bool btdPresent(void) {
   USHORT o, i;
@@ -3589,11 +3546,7 @@ static void btdDevicesChanged(void) {
     LOG("BTD 700: plugged in\n");
     btdApply(true);
   }
-  if (now != gBtdPresent) {
-    gBtdPresent = now;
-    if (!now) InterlockedExchange(&gBtdKnownMode, -1);
-    audioTrayUpdate();
-  }
+  gBtdPresent = now;
 }
 
 // At startup and after loading settings.
@@ -5814,8 +5767,7 @@ static int audioIconLevel(const CmfState *s) {
 static void audioTrayUpdate(void) {
   if (!gWnd) return;
   CmfState s = cmfState();
-  bool want = s.connected || gBtdPresent;
-  if (!want) {
+  if (!s.connected) {
     if (gAudioShown) Shell_NotifyIconW(NIM_DELETE, &gAudioNid);
     gAudioShown = false;
     return;
@@ -5833,19 +5785,9 @@ static void audioTrayUpdate(void) {
   gAudioNid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
   gAudioNid.uCallbackMessage = WM_AUDIO_TRAY;
   gAudioNid.hIcon = gAudioIcon;
-  wchar_t tip[128] = L"";
-  if (s.connected) {
-    wchar_t battery[96];
-    cmfBatteryText(&s, battery, 96);
-    _snwprintf(tip, 128, L"%ls: %ls", s.name, battery);
-  }
-  if (gBtdPresent) {
-    static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
-    LONG mode = gBtdKnownMode;
-    size_t n = wcslen(tip);
-    _snwprintf(tip + n, 128 - n, L"%lsSennheiser BTD 700%ls%ls", n ? L"\n" : L"", mode >= 0 ? L": " : L"",
-               mode >= 0 ? names[mode] : L"");
-  }
+  wchar_t tip[128], battery[96];
+  cmfBatteryText(&s, battery, 96);
+  _snwprintf(tip, 128, L"%ls: %ls", s.name, battery);
   tip[127] = 0;
   wcscpy(gAudioNid.szTip, tip);
   if (gAudioShown) Shell_NotifyIconW(NIM_MODIFY, &gAudioNid);
@@ -6007,13 +5949,10 @@ static void showPadMenu(void) {
   POINT p;
   GetCursorPos(&p);
   HMENU menu = CreatePopupMenu();
-  wchar_t name[72], battery[48], line[60];
-  addHeader(menu, L"Gamepad");
-  _snwprintf(name, 72, L"    %ls", gPadName);
-  addHeader(menu, name);
+  wchar_t battery[48];
   padBatteryText(battery, 48);
-  _snwprintf(line, 60, L"    %ls", battery);
-  addHeader(menu, line);
+  addHeader(menu, gPadName);
+  addInfo(menu, battery);
   SetForegroundWindow(gWnd);
   TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, 0, gWnd, NULL);
   PostMessageW(gWnd, WM_NULL, 0, 0);
@@ -6409,33 +6348,20 @@ static void cmfUpdate(void) {  // at startup
 
 static void cmfDevicesChanged(void) { if (gCmfWake) SetEvent(gCmfWake); }
 
-// The audio icon's menu (main thread): a section per device that's there.
+// The earphones icon's menu (main thread): the device's name, its battery and its controls.
 static void showAudioMenu(void) {
+  CmfState s = cmfState();
+  if (!s.connected) return;
   POINT p;
   GetCursorPos(&p);
   HMENU menu = CreatePopupMenu();
-  CmfState s = cmfState();
-  if (s.connected) {
-    wchar_t battery[96], line[110], name[72];
-    cmfBatteryText(&s, battery, 96);
-    addHeader(menu, L"Nothing/CMF earphones");
-    _snwprintf(name, 72, L"    %ls", s.name);
-    addHeader(menu, name);
-    _snwprintf(line, 110, L"    %ls", battery);
-    addHeader(menu, line);
-    // Only what the device has reported (so supports).
-    if (s.anc >= 0) addToggle(menu, ID_CMF_ANC, s.anc == CMF_ANC_ON, L"Noise cancellation");  // off: noise control off
-    if (s.lag >= 0) addToggle(menu, ID_CMF_LAG, s.lag == 1, L"Low lag mode");
-  }
-  if (gBtdPresent) {
-    static const wchar_t *const names[3] = { L"High quality", L"Gaming", L"Broadcast" };
-    int now = btdCurrentMode();  // asked from the dongle, -1 if it didn't answer
-    if (s.connected) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    addHeader(menu, L"Sennheiser BTD 700");
-    addChoiceLabel(menu, L"Mode:");
-    for (int i = 0; i < 3; i++) addChoice(menu, ID_BTD_MODE + i, i == now, names[i]);
-  }
-  if (!s.connected && !gBtdPresent) { DestroyMenu(menu); return; }
+  wchar_t battery[96];
+  cmfBatteryText(&s, battery, 96);
+  addHeader(menu, s.name);
+  addInfo(menu, battery);
+  // Only what the device has reported (so supports).
+  if (s.anc >= 0) addToggle(menu, ID_CMF_ANC, s.anc == CMF_ANC_ON, L"Noise cancellation");  // off: noise control off
+  if (s.lag >= 0) addToggle(menu, ID_CMF_LAG, s.lag == 1, L"Low lag mode");
   SetForegroundWindow(gWnd);
   int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, gWnd, NULL);  // (notifies: tooltips)
   menuTipHide();
@@ -6444,10 +6370,6 @@ static void showAudioMenu(void) {
   s = cmfState();
   if (s.connected && cmd == ID_CMF_ANC) cmfSetAnc(s.anc == CMF_ANC_ON ? CMF_ANC_OFF : CMF_ANC_ON);  // (transparency: on)
   if (s.connected && cmd == ID_CMF_LAG) cmfToggleLag();
-  if (cmd >= ID_BTD_MODE && cmd <= ID_BTD_MODE + 2) {
-    btdSetNow(cmd - ID_BTD_MODE);
-    btdKnow(cmd - ID_BTD_MODE);
-  }
 }
 // ---------------------------------------------------------------- window plumbing
 
@@ -6525,9 +6447,6 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_AUDIO_TRAY:
       if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) showAudioMenu();
-      return 0;
-    case WM_AUDIO_CHANGED:
-      audioTrayUpdate();
       return 0;
     case WM_TRAY:
       if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) showTrayMenu();

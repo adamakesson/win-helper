@@ -24,8 +24,8 @@ Small Windows background app with a set of tweaks for a Windows computer:
 - **Plex**: Bluetooth audio that stays in sync after pausing, library scans as soon as
   files are added, and a dark title bar and a custom icon for the Plex app (see
   [Plex](#plex)).
-- **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
-  mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
+- **Sennheiser BTD 700**: the Bluetooth dongle switches to gaming mode during Steam
+  games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 - **Nothing/CMF earphones**: battery levels, noise cancellation and low lag mode for Nothing
   and CMF earbuds and headphones from a tray icon of their own, low lag mode during Steam games, and a
   low battery warning
@@ -272,10 +272,6 @@ sennheiserBtd700GamingModeForSteamGames: true
 
 - `sennheiserBtd700GamingModeForSteamGames`: `true` for gaming mode while a Steam game runs,
   `false` to leave the mode alone.
-- While the dongle is plugged in, the earphones icon's menu has a **Sennheiser BTD 700** section with its current
-  **Mode** (asked from the dongle): High quality, Gaming (lower latency, somewhat lower
-  sound quality) or Broadcast (Auracast, to any number of nearby Auracast headphones or
-  speakers). A mode chosen there lasts until the next Steam game starts or ends.
 - If you change the mode with the dongle's button, Win-Helper leaves it until the next
   game starts or ends. Without the dongle, these settings do nothing.
 - Win-Helper talks to the dongle the way Sennheiser's Dongle Control app does. The
@@ -286,8 +282,8 @@ sennheiserBtd700GamingModeForSteamGames: true
 
 While Nothing or CMF earbuds or headphones are connected to the computer (CMF Buds, Buds Pro,
 Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the earphones icon's
-menu (see [Connected device tray icons](#connected-device-tray-icons)) has a **Nothing/CMF earphones** section for them, with the
-device's name under the header:
+menu (see [Connected device tray icons](#connected-device-tray-icons)) has the device's
+name as its header, then:
 
 - **Battery:** left, right and case for earbuds (L, R, C), with "(charging)" where they charge; one
   level for headphones. The case only reports its level now and then (while a bud is in
@@ -295,6 +291,9 @@ device's name under the header:
 - **Noise cancellation:** on, or noise control off. (If they're in Transparency mode, it
   shows unchecked, and turning it on switches to noise cancellation.)
 - **Low lag mode**, on or off.
+
+In the main tray menu and the settings file:
+
 - **Low lag mode during Steam games** (`nothingEarphonesLowLagForSteamGames`, on by default): low
   lag mode turns on when a Steam game starts and off again when it ends. If you turn it
   off during a game, it stays off until the game ends.
@@ -320,13 +319,13 @@ onto the taskbar to keep it visible.
 
 ### Earphones
 
-The **earphones icon** (headphones) shows while Nothing/CMF earphones are
-connected or the Sennheiser BTD 700 is plugged in. Its menu holds what you switch on the
-spot and isn't stored: the earphones' noise cancellation and low lag mode (with their
-battery levels), and the BTD 700's mode. With earphones connected, the icon has 5 battery dots under
-the headphones for the lower earbud's level (or the headphones'): each dot is 20%, and the
-last one shows at half strength when it stands for 10% or less. The whole icon
-turns yellow at 20% or less, red at 10% or less. Its tooltip shows the battery levels and the dongle's mode.
+The **earphones icon** (headphones) shows while Nothing/CMF earphones are connected. Its
+menu has the device's name, its battery levels, and what you switch on the spot and isn't
+stored: noise cancellation and low lag mode (see [Nothing/CMF earphones](#nothingcmf-earphones)).
+The icon has 5 battery dots under the headphones for the lower earbud's level (or the
+headphones'): each dot is 20%, and the last one shows at half strength when it stands for
+10% or less. The whole icon turns yellow at 20% or less, red at 10% or less. Its tooltip
+shows the device's name and battery levels.
 
 ### Gamepad
 
