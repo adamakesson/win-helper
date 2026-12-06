@@ -105,7 +105,6 @@ Ctrl+D: Delete
 Ctrl+Backspace: Delete
 Ctrl+Shift+3: Win+PrintScreen
 Ctrl+Shift+4: Win+Shift+S
-Ctrl+I: Ctrl+Shift+C  # opens the Inspector in Chrome
 ```
 
 - Keys are written as modifiers joined with `+`, then one key: `Ctrl+Shift+7`.
