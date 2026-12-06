@@ -94,7 +94,7 @@
 // ---------------------------------------------------------------- preferences
 
 #define DRAG_FINGERS              3      // fingers that start a drag
-static bool gThreeFingerDrag = true;      // settings.yaml: threeFingerDrag
+static bool gThreeFingerDrag = true;      // settings.yaml: touchpadThreeFingerDrag
 static volatile bool gWinAsCtrl = true;   // settings.yaml: keyboardWindowsKeysAsCtrl
 static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClickAsRightClick
 #define START_THRESHOLD_MM        1.0    // group movement before the button goes down
@@ -177,7 +177,6 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define ID_PLEXDARK 133
 #define ID_TRAY_AUDIO 134
 #define ID_TRAY_PAD 135
-#define ID_TP_CHECK 136
 #define ID_TP_OPEN 137
 #define ID_CMF_FIRST 150
 #define ID_CMF_ANC 150   // noise cancellation
@@ -1485,7 +1484,6 @@ static const char *tipText(UINT id) {
     case ID_ADMIN: return "Run with admin rights, so remaps and three-finger drag also work in apps that run as administrator. Asks for permission once.";
     case ID_AUTOUPDATE: return "Shortly after Win-Helper starts, check GitHub for a newer version and offer to install it.";
     case ID_DRAG: return "On Precision Touchpads: put three fingers down and move to drag, as if holding the left button.";
-    case ID_TP_CHECK: return "When three-finger drag is turned on or Win-Helper starts, check Windows' touchpad settings and offer to change any that get in the way.";
     case ID_TP_OPEN: return "Open Windows' touchpad settings (Settings > Bluetooth & devices > Touchpad).";
     case ID_RELEARN: return "Forget the learned pointer speed and learn it again while you move one finger normally.";
     case ID_WINCTRL: return "Both Windows keys work as Ctrl, like Cmd on a Mac: Win+C copies, Win+V pastes. Left Alt+W gives you the Windows key.";
@@ -1587,18 +1585,16 @@ static void menuTipShow(void) {
 // ---------------------------------------------------------------- Windows' touchpad settings
 // Three-finger drag needs Windows' own three-finger swipes and taps set to Nothing, and its
 // "Tap twice and drag to multi-select" off. Checked when Win-Helper starts with three-finger
-// drag on, and whenever it's turned on (threeFingerDragCheckTouchpadSettings). If one is in
+// drag on, and whenever it's turned on. If one is in
 // the way, the user is asked whether to change them; they're then read back, and if one is
 // still in the way (or the answer was no), a notification says what to change, and a click
 // on it opens Windows' touchpad settings.
 
-static bool gTpCheck = true;  // settings.yaml: threeFingerDragCheckTouchpadSettings
 static bool gTpAsking;        // the question is showing
 
 #define TP_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad"
 #define TP_SPI_GET 0x00AE  // SPI_GETTOUCHPADPARAMETERS (Windows 11 24H2)
 #define TP_SPI_SET 0x00AF  // SPI_SETTOUCHPADPARAMETERS
-#define TP_DONT_ASK 100    // the "Don't ask again" button
 typedef struct {  // TOUCHPAD_PARAMETERS, version 1, with its bit fields as whole words
   UINT versionNumber, maxSupportedContacts, legacyTouchpadFeatures;
   UINT flags1;    // bit 0: touchpadPresent
@@ -1674,14 +1670,14 @@ static HRESULT CALLBACK tpDialogEvent(HWND w, UINT msg, WPARAM wp, LPARAM lp, LO
 
 static DWORD WINAPI tpAskThread(void *arg) {  // its own thread: Win-Helper keeps working meanwhile
   wchar_t *text = arg;
-  TASKDIALOG_BUTTON buttons[] = { { IDYES, L"Yes" }, { IDNO, L"No" }, { TP_DONT_ASK, L"Don't ask again" } };
+  TASKDIALOG_BUTTON buttons[] = { { IDYES, L"Yes" }, { IDNO, L"No" } };
   TASKDIALOGCONFIG c = { 0 };
   c.cbSize = sizeof c;
   c.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
   c.pszWindowTitle = L"Win-Helper";
   c.pszMainInstruction = L"Three-finger drag";
   c.pszContent = text;
-  c.cButtons = 3;
+  c.cButtons = 2;
   c.pButtons = buttons;
   c.nDefaultButton = IDYES;
   c.pfCallback = tpDialogEvent;
@@ -1695,7 +1691,7 @@ static DWORD WINAPI tpAskThread(void *arg) {  // its own thread: Win-Helper keep
 
 static void tpCheck(void) {
   KillTimer(gWnd, TIMER_TP_CHECK);
-  if (!gWnd || !gThreeFingerDrag || !gTpCheck || gTpAsking || !tpPresent()) return;
+  if (!gWnd || !gThreeFingerDrag || gTpAsking || !tpPresent()) return;
   TpState s = tpRead();
   LOG("touchpad settings: three-finger swipes %s, taps %s, tap twice and drag %s\n", s.swipes ? "on" : "off",
       s.taps ? "on" : "off", s.tapDrag ? "on" : "off");
@@ -1716,12 +1712,6 @@ static void tpCheckSoon(void) { if (gWnd) SetTimer(gWnd, TIMER_TP_CHECK, 1500, N
 
 static void tpAnswer(int button) {
   gTpAsking = false;
-  if (button == TP_DONT_ASK) {
-    gTpCheck = false;
-    settingsSetBool("threeFingerDragCheckTouchpadSettings", false);
-    LOG("touchpad settings: don't ask again\n");
-    return;
-  }
   if (button != IDYES) { tpInstructions(); return; }
   TpState s = tpRead();
   if (s.swipes) tpRegZero(L"ThreeFingerSlideEnabled");
@@ -1770,10 +1760,9 @@ static void showTrayMenu(void) {
   addToggle(settings, ID_AUTOUPDATE, gCheckUpdates, L"Check for updates on start");
   AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   {  // every section always shows, so anything can be set before it's there
-    addHeader(settings, L"Three-finger drag");
-    addToggle(settings, ID_DRAG, gThreeFingerDrag, L"Enabled");
+    addHeader(settings, L"Touchpad");
+    addToggle(settings, ID_DRAG, gThreeFingerDrag, L"Three-finger drag");
     if (gThreeFingerDrag) {
-      addToggle(settings, ID_TP_CHECK, gTpCheck, L"Check Windows' touchpad settings");
       if (learned < LEARN_BINS) addHeader(settings, status);  // pointer speed, until it's all learned
       AppendMenuW(settings, MF_STRING, ID_RELEARN, L"Relearn pointer speed");
     }
@@ -1848,15 +1837,10 @@ static void showTrayMenu(void) {
   if (cmd == ID_DRAG) {
     gThreeFingerDrag = !gThreeFingerDrag;  // the learned pointer speeds are kept either way
     if (!gThreeFingerDrag) PostMessageW(gWnd, WM_CANCEL_DRAG, 0, 0);
-    settingsSetBool("threeFingerDrag", gThreeFingerDrag);
+    settingsSetBool("touchpadThreeFingerDrag", gThreeFingerDrag);
     if (gThreeFingerDrag) tpCheckSoon();
   }
   if (cmd == ID_TP_OPEN) launchAsUser(L"ms-settings:devices-touchpad");
-  if (cmd == ID_TP_CHECK) {
-    gTpCheck = !gTpCheck;
-    settingsSetBool("threeFingerDragCheckTouchpadSettings", gTpCheck);
-    if (gTpCheck) tpCheckSoon();
-  }
   if (cmd == ID_ALTCLICK) { gAltClick = !gAltClick; settingsSetBool("keyboardAltLeftClickAsRightClick", gAltClick); }
   if (cmd == ID_WINCTRL) { gWinAsCtrl = !gWinAsCtrl; settingsSetBool("keyboardWindowsKeysAsCtrl", gWinAsCtrl); }
   if (cmd == ID_VIDEO) {
@@ -4541,8 +4525,7 @@ static void debugFinish(void) {
 #define FOUND_CMF_WARN 134217728
 #define FOUND_STEAM_LEARN 268435456
 #define FOUND_ALT_CLICK 536870912
-#define FOUND_TP_CHECK 1073741824
-#define FOUND_ALL     (FOUND_TP_CHECK | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
+#define FOUND_ALL     (FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
                        FOUND_STARTUP | FOUND_ADMIN | FOUND_UPDATES |  FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
                        FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO | FOUND_TRAY_AUDIO | FOUND_TRAY_PAD)
@@ -4555,7 +4538,7 @@ typedef struct {
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
-  bool shortcuts, tpCheck, winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag, trayAudio, trayPad;
+  bool shortcuts, winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag, trayAudio, trayPad;
   bool cmfWarn;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
@@ -4734,10 +4717,10 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       // key-remaps.yaml's first lines again (put back if this was on).
       yamlBool(value, &st->shortcuts);
       st->found |= FOUND_SHORTCUTS | FOUND_OBSOLETE;
-    } else if (!strcmp(key, "threeFingerDragCheckTouchpadSettings")) {
-      if (!yamlBool(value, &st->tpCheck)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
-      st->found |= FOUND_TP_CHECK;
-    } else if (!strcmp(key, "threeFingerDrag")) {
+    } else if (!strcmp(key, "threeFingerDragCheckTouchpadSettings")) {  // 1.99-1.101: the check always runs now
+      st->found |= FOUND_OBSOLETE;
+    } else if (!strcmp(key, "touchpadThreeFingerDrag") || !strcmp(key, "threeFingerDrag")) {
+      if (key[0] == 't' && key[1] == 'h') st->found |= FOUND_OBSOLETE;  // its name up to 1.101
       if (!yamlBool(value, &st->threeFingerDrag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_DRAG;
     } else if (!strcmp(key, "btd700DefaultMode")) {  // up to 1.58: the dongle starts in high quality by itself
@@ -4879,7 +4862,7 @@ static const char kSecGeneral[] =
   "\n";
 static const char kSecDrag[] =
   "# ======================================================================================\n"
-  "# Three-finger drag\n"
+  "# Touchpad\n"
   "# ======================================================================================\n"
   "\n";
 static const char kSecRemaps[] =
@@ -4973,7 +4956,6 @@ static const char kHelpBtdMode[] =
 static char kHelpBtdGames[640];
 static char kHelpAltClick[640];
 static char kHelpWinCtrl[640];
-static char kHelpTpCheck[640];
 static char kHelpTrayAudio[640];
 static char kHelpTrayPad[640];
 static const char kHelpRemaps[] =  // key-remaps.yaml
@@ -5015,7 +4997,6 @@ static void helpInit(void) {
   helpFromTip(kHelpBtdGames, ID_BTDGAMING);
   helpFromTip(kHelpAltClick, ID_ALTCLICK);
   helpFromTip(kHelpWinCtrl, ID_WINCTRL);
-  helpFromTip(kHelpTpCheck, ID_TP_CHECK);
   helpFromTip(kHelpTrayAudio, ID_TRAY_AUDIO);
   helpFromTip(kHelpTrayPad, ID_TRAY_PAD);
 }
@@ -5113,8 +5094,7 @@ static void settingsWrite(void) {
   fprintf(f, "%s\n%s%srunAtStartup: %s\n\n%srunAsAdministrator: %s\n\n%scheckForUpdatesOnStart: %s\n\n", kHelpTop,
           kSecGeneral, kHelpStartup, gRunAtStartup ? "true" : "false", kHelpAdmin, gRunAsAdmin ? "true" : "false",
           kHelpUpdates, gCheckUpdates ? "true" : "false");
-  fprintf(f, "%s%sthreeFingerDrag: %s\n\n%sthreeFingerDragCheckTouchpadSettings: %s\n\n", kSecDrag, kHelpDrag,
-          gThreeFingerDrag ? "true" : "false", kHelpTpCheck, gTpCheck ? "true" : "false");
+  fprintf(f, "%s%stouchpadThreeFingerDrag: %s\n\n", kSecDrag, kHelpDrag, gThreeFingerDrag ? "true" : "false");
   fprintf(f, "%s%skeyboardWindowsKeysAsCtrl: %s\n\n%skeyboardAltLeftClickAsRightClick: %s\n\n",
           kSecRemaps, kHelpWinCtrl, gWinAsCtrl ? "true" : "false", kHelpAltClick, gAltClick ? "true" : "false");
   fprintf(f, "%s%skeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%skeyboardBacklightOffForGamepadGames: %s\n\n",
@@ -5259,9 +5239,8 @@ static void settingsApply(Settings *st, bool userEdit) {
     plexUpdate();
   }
   if (gThreeFingerDrag && !st->threeFingerDrag && gWnd) PostMessageW(gWnd, WM_CANCEL_DRAG, 0, 0);  // turned off mid-drag
-  bool tpNow = st->threeFingerDrag && st->tpCheck && !(gThreeFingerDrag && gTpCheck);  // turned on: check
+  bool tpNow = st->threeFingerDrag && !gThreeFingerDrag;  // turned on: check Windows' touchpad settings
   gThreeFingerDrag = st->threeFingerDrag;
-  gTpCheck = st->tpCheck;
   if (tpNow) tpCheckSoon();
   bool btdChanged = st->btdGaming != gBtdGaming;
   gBtdGaming = st->btdGaming;
@@ -5280,7 +5259,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->tpCheck = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = true;
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = true;
   st->cmfWarn = true;  // for anything the file leaves out
   st->tbAppCount = 1;  // plexDarkBarColor: true
   snprintf(st->tbApps[0], 64, "Plex.exe");
@@ -5293,7 +5272,7 @@ static bool settingsDocsCurrent(const char *text) {
   static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpPlexColor,
                                        kHelpPlexAudio, kHelpPlexScan,
                                        kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpVideo, kHelpGamepad, kHelpBtdMode,
-                                       kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kHelpTpCheck, kSecGeneral, kSecDrag,
+                                       kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecSteam, kSecBacklight, kSecBtd,
                                        kSecCmf, kHelpCmfLag, kHelpCmfWarn, kSecTray, kHelpTrayAudio, kHelpTrayPad };
   static char plain[65536];  // without the \r an editor may have added

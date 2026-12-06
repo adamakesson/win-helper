@@ -13,8 +13,8 @@
 
 Small Windows background app with a set of tweaks for a Windows computer:
 
-- **Three-finger drag** on Precision Touchpads: put three fingers down and move to drag
-  windows or select text, as if holding the left button.
+- **Touchpad**: three-finger drag on Precision Touchpads: put three fingers down and move
+  to drag windows or select text, as if holding the left button (see [Touchpad](#touchpad)).
 - **Keyboard**: the Windows keys act as Ctrl, Alt+left-click is a right-click, and key
   remaps that send other keys, which you can change (see [Keyboard](#keyboard)).
 - **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
@@ -33,7 +33,9 @@ Small Windows background app with a set of tweaks for a Windows computer:
 - **Gamepad**: a tray icon with the battery of a wireless Xbox controller (see
   [Gamepad](#gamepad)).
 
-## Three-finger drag
+## Touchpad
+
+### Three-finger drag
 
 - The cursor follows **whichever finger moves the most**, like ThreeFingerDragOnWindows.
 - **Pointer speed matches Windows exactly.** While you use one finger normally, Win-Helper
@@ -49,16 +51,14 @@ Small Windows background app with a set of tweaks for a Windows computer:
   fast). Only movement no hand could make counts: slowing down or stopping never does. If
   it was an artefact it's dropped; if it persists, the cursor catches up within a tenth of a
   second. None of this limits how fast you can drag.
-- Tray icon → **Three-finger drag** → **Enabled** turns it on or off (`threeFingerDrag` in
-  the settings file). The learned pointer speeds are kept while it's off.
+- Tray icon → **Touchpad** → **Three-finger drag** turns it on or off
+  (`touchpadThreeFingerDrag` in the settings file). The learned pointer speeds are kept while it's off.
 - **Windows' touchpad settings:** three-finger drag needs Windows' own three-finger swipes
   and taps set to **Nothing**, and **Tap twice and drag to multi-select** turned off. When
   Win-Helper starts with three-finger drag on, and whenever you turn it on, it checks these
   and, if one is in the way, asks whether to change them. Afterwards it checks again; if a
   setting is still in the way (or you said no), a notification says what to change, and
-  clicking it opens Settings → Bluetooth & devices → Touchpad. **Don't ask again** in the
-  question (or tray icon → **Check Windows' touchpad settings**,
-  `threeFingerDragCheckTouchpadSettings`) turns the check off. Tray icon → **Edit touchpad
+  clicking it opens Settings → Bluetooth & devices → Touchpad. Tray icon → **Edit touchpad
   settings** opens Windows' touchpad settings any time.
 
 **Credit:** Win-Helper's three-finger drag is inspired by
