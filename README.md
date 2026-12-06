@@ -50,7 +50,7 @@ Small Windows background app with a set of tweaks for a Windows computer:
   it was an artefact it's dropped; if it persists, the cursor catches up within a tenth of a
   second. None of this limits how fast you can drag.
 - Tray icon → **Three-finger drag** → **Enabled** turns it on or off (`threeFingerDrag` in
-  [Settings](#settings)). The learned pointer speeds are kept while it's off.
+  the settings file). The learned pointer speeds are kept while it's off.
 
 **Credit:** Win-Helper's three-finger drag is inspired by
 [ThreeFingerDragOnWindows](https://github.com/ClementGre/ThreeFingerDragOnWindows) by
@@ -359,86 +359,13 @@ is checked when devices change and once a minute.
 2. Run `win-helper.exe` from wherever you downloaded it and accept the UAC prompt. Win-Helper
    copies itself to `C:\Program Files\Win-Helper` (where only admins can replace it, which
    matters since it can run with admin rights), sets itself up to start at login with admin
-   rights (see [Settings](#settings)), adds a **Win-Helper** Start menu shortcut, and starts.
+   rights (tray icon → **Run at startup** and **Run as administrator**), adds a **Win-Helper** Start menu shortcut, and starts.
    A notification confirms it's running.
 
 If you decline the UAC prompt, Win-Helper runs from where it is, without admin rights, and
 doesn't ask again; tray icon → **Run as administrator** installs it later.
 
 Built for Windows 10/11 with a Precision Touchpad.
-
-## Settings
-
-The settings are in `%APPDATA%\Win-Helper\settings.yaml`. Every one of them is on or off,
-and every one can be switched from the tray menu, which changes just that value in the
-file. The file can also be edited by hand: changes apply as soon as you save, and a
-notification says if something in it is wrong.
-
-The tray menu has a section for every feature, in the same order as the file, always.
-Three-finger drag has an **Enabled** item; while it's off, the rest of its section is
-hidden. The explanations above the settings in the file are the same
-as the menu items' tooltips. Hover over an item for a moment to see what it does, and
-**About**, under the app name, opens this page.
-
-```yaml
-runAtStartup: true
-runAsAdministrator: true
-checkForUpdatesOnStart: true
-threeFingerDrag: true
-keyboardWindowsKeysAsCtrl: true
-keyboardAltLeftClickAsRightClick: true
-keyboardBacklightOffOnFullscreenVideoPlayback: true
-keyboardBacklightOffForGamepadGames: true
-gHelperEnableGpuWhileSteamOpen: true
-gHelperChangeModesForSteamGames: true
-gHelperRememberModesForSteamGames: true
-plexKeepAudioOpenWhilePaused: true
-plexScanOnFileChanges: true
-plexDarkBarColor: true
-plexAppIcon: true
-sennheiserBtd700GamingModeForSteamGames: true
-nothingEarphonesLowLagForSteamGames: true
-nothingEarphonesLowBatteryWarning: true
-deviceTrayIconsAudioDevice: true
-deviceTrayIconsGamepad: true
-```
-
-The file is divided into a section per feature, with a comment above every setting
-explaining it and its values. When a new
-version of Win-Helper changes those explanations, it updates them in your file and keeps
-your values (comments you added yourself are replaced too).
-
-The two lists have files of their own next to it: the key remaps in `key-remaps.yaml` (see
-[Key remaps](#key-remaps)) and the G-Helper modes for Steam games in
-`g-helper-game-modes.yaml` (see [G-Helper](#g-helper)). Up to version 1.94 they were in
-`settings.yaml`; a newer version moves them over by itself.
-
-Before Win-Helper rewrites the whole file, it saves a copy in
-`%APPDATA%\Win-Helper\settings-backups` (the last 10 are kept), so earlier settings can
-always be copied back from there.
-
-| Setting | Meaning |
-|---|---|
-| `runAtStartup` | Start Win-Helper when you log in |
-| `runAsAdministrator` | Run with admin rights, so it also works in admin windows. Uses a scheduled task (`Win-Helper`), so there's no prompt at login or when starting it from the Start menu. Turning it on asks for admin rights once |
-| `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
-| `threeFingerDrag` | Three-finger drag on or off. `true` by default |
-| `keyboardWindowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows keys as Ctrl](#windows-keys-as-ctrl). `true` by default |
-| `keyboardAltLeftClickAsRightClick` | Alt+left-click as a right-click, and a three-finger drag started with Alt as a right-button drag, see [Alt+left-click as right-click](#altleft-click-as-right-click). `true` by default |
-| `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
-| `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
-| `gHelperEnableGpuWhileSteamOpen` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |
-| `gHelperChangeModesForSteamGames` | While G-Helper is running, Steam games get turbo (or their mode in `g-helper-game-modes.yaml`), see [G-Helper](#g-helper). `true` by default |
-| `gHelperRememberModesForSteamGames` | Remember a mode you switch to during a Steam game, in `g-helper-game-modes.yaml`. `true` by default |
-| `plexKeepAudioOpenWhilePaused` | Keep Plex's audio stream open while paused, so Bluetooth audio stays in sync, see [Bluetooth audio sync](#bluetooth-audio-sync). `true` by default |
-| `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
-| `plexDarkBarColor` | A dark title bar for the Plex app, see [Dark title bar](#dark-title-bar). `true` by default |
-| `plexAppIcon` | Win-Helper's Plex icon for the Plex app, see [Custom icon](#custom-icon). `true` by default |
-| `sennheiserBtd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
-| `nothingEarphonesLowLagForSteamGames` | Nothing/CMF earphones' low lag mode during Steam games, see [Nothing/CMF earphones](#nothingcmf-earphones). `true` by default |
-| `nothingEarphonesLowBatteryWarning` | Notify when the earphones' battery (or either earbud's) drops to 10% or below |
-| `deviceTrayIconsAudioDevice` | The audio device icon, see [Device tray icons](#device-tray-icons). `true` by default |
-| `deviceTrayIconsGamepad` | The gamepad icon, see [Device tray icons](#device-tray-icons). `true` by default |
 
 ## Debug mode
 
