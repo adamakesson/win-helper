@@ -5644,8 +5644,8 @@ static HICON gAudioIcon;
 
 static int gAudioIconKey = -2;  // what gAudioIcon shows: battery level, -1 none; +1000 on a light taskbar
 
-// Headphones, white or black to suit the taskbar. With a battery level (0-100), smaller,
-// with a battery bar under them: red at 10% or less, yellow at 20% or less.
+// Headphones, white or black to suit the taskbar. With a battery level (0-100), also 5
+// battery dots under them, and the whole icon yellow at 20% or less, red at 10% or less.
 static HICON makeAudioIcon(int level) {
   int size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem());
   bool light = lightTaskbar();
@@ -5656,48 +5656,51 @@ static HICON makeAudioIcon(int level) {
   }
   DWORD *px = calloc((size_t)size * size, sizeof *px);  // BGRA, top row first
   if (!px) return NULL;
-  // The battery bar's rows at the bottom; the headphones as big as fits above it, with one
-  // empty row between (the glyph's own top margin may be cut off).
-  int h = size >= 20 ? 4 : 3, y0 = size - h;
-  int hs = (y0 - 1) * 100 / 72;
-  if (hs > size) hs = size;
-  int yoff = (y0 - 1) - hs * 86 / 100 - 1;  // the glyph's cups end at 86% of its height
-  HICON small = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(res), IMAGE_ICON, hs, hs, LR_DEFAULTCOLOR);
+  // The headphones exactly as in the plain icon.
+  HICON plain = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(res), IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
   ICONINFO ii;
-  if (small && GetIconInfo(small, &ii)) {
-    DWORD *src = calloc((size_t)hs * hs, sizeof *src);
+  if (plain && GetIconInfo(plain, &ii)) {
     BITMAPINFO bi = { 0 };
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = hs;
-    bi.bmiHeader.biHeight = -hs;
+    bi.bmiHeader.biWidth = size;
+    bi.bmiHeader.biHeight = -size;
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
     HDC dc = GetDC(NULL);
-    if (src && GetDIBits(dc, ii.hbmColor, 0, hs, src, &bi, DIB_RGB_COLORS))
-      for (int y = 0; y < hs; y++) {
-        int ty = y + yoff;
-        if (ty < 0 || ty >= y0 - 1) continue;
-        for (int x = 0; x < hs; x++) px[ty * size + x + (size - hs) / 2] = src[y * hs + x];
-      }
+    GetDIBits(dc, ii.hbmColor, 0, size, px, &bi, DIB_RGB_COLORS);
     ReleaseDC(NULL, dc);
-    free(src);
     DeleteObject(ii.hbmColor);
     DeleteObject(ii.hbmMask);
   }
-  if (small) DestroyIcon(small);
+  if (plain) DestroyIcon(plain);
   // Low battery: the whole icon yellow or red (the headphones keep their edges' alpha).
   DWORD color = level <= 10 ? 0xFFE81123 : level <= 20 ? 0xFFFFB900 : light ? 0xFF000000 : 0xFFFFFFFF;
   if (level <= 20)
     for (int i = 0; i < size * size; i++)
       if (px[i] >> 24) px[i] = (px[i] & 0xFF000000) | (color & 0x00FFFFFF);
-  // The battery bar: filled as far as the level (no outline).
-  int x0 = size / 8, x1 = size - 1 - size / 8;
-  int fill = x0 + (x1 - x0) * level / 100;
-  for (int y = y0; y < size; y++)
-    for (int x = x0; x <= x1; x++) {
-      if (x <= fill && level > 0) px[y * size + x] = color;
-    }
+  // The battery: 5 dots in the empty rows under the headphones, as big as they fit, each
+  // 20%; the dot for the last stretch at half strength while that's 10% or less.
+  int last = size - 1;
+  while (last > 0) {  // the headphones' lowest row
+    bool any = false;
+    for (int x = 0; x < size && !any; x++) any = (px[last * size + x] >> 24) != 0;
+    if (any) break;
+    last--;
+  }
+  int d = size - 1 - last;
+  if (d < 1) d = 1;
+  int gap = d / 2 > 1 ? d / 2 : 1, total = 5 * d + 4 * gap, x0 = (size - total) / 2;
+  int full = level / 20, rest = level - full * 20;
+  for (int i = 0; i < 5; i++) {
+    DWORD c;
+    if (i < full || (i == full && rest > 10)) c = color;
+    else if (i == full && rest > 0) c = (color & 0x00FFFFFF) | 0x80000000;
+    else continue;
+    for (int y = size - d; y < size; y++)
+      for (int x = x0 + i * (d + gap); x < x0 + i * (d + gap) + d; x++)
+        if (x >= 0 && x < size) px[y * size + x] = c;
+  }
   // As an icon (32-bit color with alpha; an empty mask).
   BITMAPV5HEADER bh = { 0 };
   bh.bV5Size = sizeof bh;
