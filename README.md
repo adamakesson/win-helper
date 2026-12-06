@@ -46,8 +46,9 @@ Small Windows background app with a set of tweaks for a Windows computer:
   briefly report fingers side by side as one), fingers are paired by position rather than
   by contact ID, and an impossibly sudden jump is held back until it is clear whether it is
   real (some touchpads briefly report several times the real movement when a drag starts
-  fast; see `threeFingerDragJumpThreshold` in [Settings](#settings)). None of this limits
-  how fast you can drag.
+  fast). Only movement no hand could make counts: slowing down or stopping never does. If
+  it was an artefact it's dropped; if it persists, the cursor catches up within a tenth of a
+  second. None of this limits how fast you can drag.
 - Tray icon → **Three-finger drag** → **Enabled** turns it on or off (`threeFingerDrag` in
   [Settings](#settings)). The learned pointer speeds are kept while it's off.
 
@@ -306,9 +307,9 @@ device's name under the header:
 - **Low lag mode during Steam games** (`nothingEarphonesLowLagForSteamGames`, on by default): low
   lag mode turns on when a Steam game starts and off again when it ends. If you turn it
   off during a game, it stays off until the game ends.
-- **Low battery warning** (`nothingEarphonesLowBatteryWarning`, `10` by default, `0` for off): a
-  notification when an earbud (or the headphones) drops to that percentage, once until it
-  has been charged above it again.
+- **Low battery warning** (`nothingEarphonesLowBatteryWarning`, on by default): a
+  notification when an earbud (or the headphones) drops to 10% or below, once until it has
+  been charged above that again.
 
 Noise cancellation and low lag mode only show once the device has reported them, so a
 model without them doesn't get them. The menu always shows what the device reports,
@@ -343,7 +344,8 @@ soon as you save; a notification confirms them, or says what's wrong with the fi
 Every on/off setting can also be switched from the tray menu, which changes just that value
 in the file. It has a section for every feature, in the same order as the file, always.
 Three-finger drag and key remaps each have an **Enabled** item; while it's off, the rest
-of their section is hidden. Hover over an item for a moment to see what it does, and
+of their section is hidden. The explanations above the settings in the file are the same
+as the menu items' tooltips. Hover over an item for a moment to see what it does, and
 **About** at the top opens this page.
 
 A second tray icon, the **audio icon** (headphones), shows while Nothing/CMF earphones are
@@ -360,7 +362,6 @@ runAtStartup: true
 runAsAdministrator: true
 checkForUpdatesOnStart: true
 threeFingerDrag: true
-threeFingerDragJumpThreshold: 0
 keyRemapsEnabled: true
 keyRemapsWindowsKeysAsCtrl: true
 keyRemapsAltClickAsRightClick: true
@@ -379,7 +380,7 @@ plexDarkBarColor: true
 plexAppIcon: true
 sennheiserBtd700GamingModeForSteamGames: true
 nothingEarphonesLowLagForSteamGames: true
-nothingEarphonesLowBatteryWarning: 10
+nothingEarphonesLowBatteryWarning: true
 ```
 
 The file is divided into a section per feature, with a comment above every setting
@@ -397,7 +398,6 @@ always be copied back from there.
 | `runAsAdministrator` | Run with admin rights, so it also works in admin windows. Uses a scheduled task (`Win-Helper`), so there's no prompt at login or when starting it from the Start menu. Turning it on asks for admin rights once |
 | `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
 | `threeFingerDrag` | Three-finger drag on or off. `true` by default |
-| `threeFingerDragJumpThreshold` | Protection against touchpads that briefly report a much bigger movement than the real one (mostly when a drag starts fast), which makes the cursor jump. A sudden change of more than this many mm between two touchpad reports is held back until it's clear whether it was real. It never limits how fast you can drag. `0` (the default) turns it off; if your cursor jumps when you start a drag fast, try `2` |
 | `keyRemapsEnabled` | Key remaps on or off: `keyRemapsWindowsKeysAsCtrl`, `keyRemapsAltClickAsRightClick` and `keyRemaps`, see [Key remaps](#key-remaps). `true` by default |
 | `keyRemapsWindowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows keys as Ctrl](#windows-keys-as-ctrl). `true` by default |
 | `keyRemapsAltClickAsRightClick` | Alt+click as a right-click, and a three-finger drag started with Alt as a right-button drag, see [Alt+click as right-click](#altclick-as-right-click). `true` by default |
@@ -414,7 +414,7 @@ always be copied back from there.
 | `plexAppIcon` | Win-Helper's Plex icon for the Plex app, see [Custom icon](#custom-icon). `true` by default |
 | `sennheiserBtd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
 | `nothingEarphonesLowLagForSteamGames` | Nothing/CMF earphones' low lag mode during Steam games, see [Nothing/CMF earphones](#nothingcmf-earphones). `true` by default |
-| `nothingEarphonesLowBatteryWarning` | Notify when an earbud drops to this percentage. `10` by default, `0` for off |
+| `nothingEarphonesLowBatteryWarning` | Notify when an earbud (or the headphones) drops to 10% or below |
 
 ## Debug mode
 

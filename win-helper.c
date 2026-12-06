@@ -24,9 +24,8 @@
 //     look like a huge, instant movement.
 //   - Some touchpads briefly report several times the real movement for all fingers
 //     (seen when three fingers start moving sideways, often right as they land). A real
-//     hand can't change speed that abruptly, so a change of more than
-//     threeFingerDragJumpThreshold mm between two reports (settings.yaml; 0 = off) is
-//     held back for up to SPIKE_HOLD_MS: if it snaps back it was an artefact and is
+//     hand can't change speed that abruptly, so a report that moves over SPIKE_MM more
+//     than the current speed predicts, and over SPIKE_RATIO times as far, is held back for up to SPIKE_HOLD_MS: if it snaps back it was an artefact and is
 //     discarded; if it persists it is applied in full. Fingers that just landed are
 //     taken to be at rest, so a glitch in the very first reports is caught too.
 //   - Movement is timed with the touchpad's own scan timestamps, not message arrival.
@@ -109,6 +108,8 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define ACCEL_HIGH_MM_PER_S       260.0  // above this speed: MAX_GAIN
 #define SETTLE_MS                 30.0   // ignore movement this long after a finger lands or lifts
 #define SPIKE_HOLD_MS             80.0   // how long a sudden jump is held back before it is trusted
+#define SPIKE_MM                  2.0    // a jump: this much more movement in one report than predicted...
+#define SPIKE_RATIO               2.0    // ...and over this many times the predicted movement
 #define USE_PALM_REJECTION        true   // ignore contacts the touchpad marks as not confident
 #define FALLBACK_PAD_WIDTH_MM     105.0  // used only if the touchpad reports no physical size
 #define FALLBACK_PAD_HEIGHT_MM    68.0
@@ -178,7 +179,8 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define ID_CMF_ANC 150   // noise cancellation
 #define ID_CMF_LAG 155
 #define ID_CMF_GAMELAG 156
-#define ID_CMF_LAST 156
+#define ID_CMF_WARN 157
+#define ID_CMF_LAST 157
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Win-Helper"
 #define WM_UPDATE_RESULT (WM_APP + 5)
 #define WM_DEBUG_ESCAPE (WM_APP + 6)
@@ -287,7 +289,6 @@ static double gSettleUntilMs;
 static bool gRunAtStartup = true;  // settings.yaml: runAtStartup
 static bool gRunAsAdmin = true;    // settings.yaml: runAsAdministrator
 static bool gCheckUpdates = true;  // settings.yaml: checkForUpdatesOnStart
-static double gJumpMm = 0;         // settings.yaml: threeFingerDragJumpThreshold (0: no filter)
 static int gLastScan = -1;
 static bool gVelValid, gHolding;
 static double gVx, gVy;  // trusted finger velocity, mm/ms
@@ -721,12 +722,16 @@ static void resetMotionFilter(void) { gVelValid = gHolding = false; }
 // mm per touchpad report: how far this report's movement is from what the trusted speed
 // predicts.
 static void filterMotion(double *dx, double *dy, double dtMs) {
-  if (gJumpMm <= 0) return;  // turned off in settings.yaml
   if (!gVelValid) { gVx = gVy = 0; gVelValid = true; }  // fingers that just landed are at rest
   double ex = gVx * dtMs, ey = gVy * dtMs;              // movement the trusted speed predicts
   double jump = hypot(*dx - ex, *dy - ey);
   if (!gHolding) {
-    if (jump <= gJumpMm) { gVx = *dx / dtMs; gVy = *dy / dtMs; return; }
+    // Plausible: a small change, or one a hand can make (slowing down or stopping is
+    // always plausible, and speeding up only so fast).
+    if (jump <= SPIKE_MM || hypot(*dx, *dy) <= SPIKE_RATIO * hypot(ex, ey)) {
+      gVx = *dx / dtMs; gVy = *dy / dtMs;
+      return;
+    }
     gHolding = true;
     gHoldMs = 0;
     gPendX = gPendY = 0;
@@ -1431,7 +1436,7 @@ static bool gBtdPresent;  // (defined with the BTD 700 code)
 static bool gSteamModes, gSteamGpu, gSteamLearn, gVideoBacklight, gGamepadBacklight, gBtdGaming, gPlexAudio;
 static volatile bool gPlexScan, gPlexIcon;
 static bool gCmfGameLag;
-static int gCmfWarnAt;
+static bool gCmfWarn;
 static void steamUpdate(void);
 static void videoUpdate(void);
 static void gamepadUpdate(void);
@@ -1472,39 +1477,48 @@ static void addChoice(HMENU menu, UINT id, bool chosen, const wchar_t *text) {
 // Windows menus have no tooltips of their own: when an item has been selected (hovered, or
 // reached with the arrow keys) for a moment, a tooltip window is shown beside it.
 
-static const wchar_t *menuTip(UINT id) {
+// What each item does: shown as its tooltip, and above its setting in settings.yaml.
+static const char *tipText(UINT id) {
   switch (id) {
-    case ID_ABOUT: return L"Open Win-Helper's readme on GitHub.";
-    case ID_STARTUP: return L"Start Win-Helper when you sign in to Windows.";
-    case ID_ADMIN: return L"Run with admin rights, so remaps and three-finger drag also work in apps that run as administrator. Asks for permission once.";
-    case ID_AUTOUPDATE: return L"Shortly after Win-Helper starts, check GitHub for a newer version and offer to install it.";
-    case ID_DRAG: return L"On Precision Touchpads: put three fingers down and move to drag, as if holding the left button.";
-    case ID_RELEARN: return L"Forget the learned pointer speed and learn it again while you move one finger normally.";
-    case ID_REMAPS: return L"Windows keys as Ctrl, Alt+click and the shortcuts in the settings file. Turning this off keeps their settings.";
-    case ID_WINCTRL: return L"Both Windows keys work as Ctrl, like Cmd on a Mac: Win+C copies, Win+V pastes. Left Alt+W gives you the Windows key.";
-    case ID_ALTCLICK: return L"Alt+click gives a right-click, and a three-finger drag started with Alt held is a right-button drag.";
-    case ID_VIDEO: return L"Off while a video plays in fullscreen. Back on when you pause, leave fullscreen or switch window.";
-    case ID_GAMEPAD: return L"Off while a Steam game's window is in front and a gamepad is connected.";
-    case ID_STEAM_GPU: return L"While a Steam window is open and the power brick is plugged in, the GPU is turned on (Standard), so it's ready for games. Back to Eco after Steam closes.";
-    case ID_STEAM: return L"Turbo (or the game's own mode) while a Steam game is running. The mode you had comes back when it ends.";
-    case ID_STEAM_LEARN: return L"When you switch modes during a Steam game, the game gets that mode from then on.";
-    case ID_PLEXAUDIO: return L"Plex keeps the audio stream open while paused, so Bluetooth headphones stay connected and audio stays in sync.";
-    case ID_PLEXSCAN: return L"When files in a library's folder are added, removed or renamed, Plex scans that folder once they're complete.";
-    case ID_PLEXDARK: return L"The Plex app gets a dark gray title bar instead of its light one. Windows 11 only.";
-    case ID_PLEXICON: return L"The Plex app's windows and shortcuts get Win-Helper's Plex icon.";
-    case ID_BTDGAMING: return L"Gaming mode (low latency) while a Steam game is running, so sound keeps up with the picture. High quality again when it ends.";
-    case ID_CMF_GAMELAG: return L"Low lag mode while a Steam game is running, so sound keeps up better with the picture. Off again when it ends.";
-    case ID_SETTINGS: return L"Open settings.yaml, which also has the key remaps and the modes for Steam games. Changes apply when you save.";
-    case ID_UPDATE: return L"Check GitHub for a newer version of Win-Helper, or install the one that was found.";
-    case ID_DEBUG: return L"Log what Win-Helper does. When you finish (or press Esc), the log is saved to your desktop.";
-    case ID_QUIT: return L"Close Win-Helper until you start it again.";
-    case ID_CMF_ANC: return L"Noise cancellation on, or noise control off.";
-    case ID_CMF_LAG: return L"Lower audio latency, so sound keeps up better with the picture.";
-    case ID_BTD_MODE: return L"The best sound quality.";
-    case ID_BTD_MODE + 1: return L"Low latency, so sound keeps up with the picture.";
-    case ID_BTD_MODE + 2: return L"Broadcasts the sound (Auracast), so several headphones can listen at once.";
+    case ID_ABOUT: return "Open Win-Helper's readme on GitHub.";
+    case ID_STARTUP: return "Start Win-Helper when you sign in to Windows.";
+    case ID_ADMIN: return "Run with admin rights, so remaps and three-finger drag also work in apps that run as administrator. Asks for permission once.";
+    case ID_AUTOUPDATE: return "Shortly after Win-Helper starts, check GitHub for a newer version and offer to install it.";
+    case ID_DRAG: return "On Precision Touchpads: put three fingers down and move to drag, as if holding the left button.";
+    case ID_RELEARN: return "Forget the learned pointer speed and learn it again while you move one finger normally.";
+    case ID_REMAPS: return "Windows keys as Ctrl, Alt+click and the shortcuts in the settings file. Turning this off keeps their settings.";
+    case ID_WINCTRL: return "Both Windows keys work as Ctrl, like Cmd on a Mac: Win+C copies, Win+V pastes. Left Alt+W gives you the Windows key.";
+    case ID_ALTCLICK: return "Alt+click gives a right-click, and a three-finger drag started with Alt held is a right-button drag.";
+    case ID_VIDEO: return "Off while a video plays in fullscreen. Back on when you pause, leave fullscreen or switch window.";
+    case ID_GAMEPAD: return "Off while a Steam game's window is in front and a gamepad is connected.";
+    case ID_STEAM_GPU: return "While a Steam window is open and the power brick is plugged in, the GPU is turned on (Standard), so it's ready for games. Back to Eco after Steam closes.";
+    case ID_STEAM: return "Turbo (or the game's own mode) while a Steam game is running. The mode you had comes back when it ends.";
+    case ID_STEAM_LEARN: return "When you switch modes during a Steam game, the game gets that mode from then on.";
+    case ID_PLEXAUDIO: return "Plex keeps the audio stream open while paused, so Bluetooth headphones stay connected and audio stays in sync.";
+    case ID_PLEXSCAN: return "When files in a library's folder are added, removed or renamed, Plex scans that folder once they're complete.";
+    case ID_PLEXDARK: return "The Plex app gets a dark gray title bar instead of its light one. Windows 11 only.";
+    case ID_PLEXICON: return "The Plex app's windows and shortcuts get Win-Helper's Plex icon.";
+    case ID_BTDGAMING: return "Gaming mode (low latency) while a Steam game is running, so sound keeps up with the picture. High quality again when it ends.";
+    case ID_CMF_WARN: return "A notification when the left or right earbud (or the headphones) drop to 10% or below.";
+    case ID_CMF_GAMELAG: return "Low lag mode while a Steam game is running, so sound keeps up better with the picture. Off again when it ends.";
+    case ID_SETTINGS: return "Open settings.yaml, which also has the key remaps and the modes for Steam games. Changes apply when you save.";
+    case ID_UPDATE: return "Check GitHub for a newer version of Win-Helper, or install the one that was found.";
+    case ID_DEBUG: return "Log what Win-Helper does. When you finish (or press Esc), the log is saved to your desktop.";
+    case ID_QUIT: return "Close Win-Helper until you start it again.";
+    case ID_CMF_ANC: return "Noise cancellation on, or noise control off.";
+    case ID_CMF_LAG: return "Lower audio latency, so sound keeps up better with the picture.";
+    case ID_BTD_MODE: return "The best sound quality.";
+    case ID_BTD_MODE + 1: return "Low latency, so sound keeps up with the picture.";
+    case ID_BTD_MODE + 2: return "Broadcasts the sound (Auracast), so several headphones can listen at once.";
   }
   return NULL;
+}
+
+static const wchar_t *menuTip(UINT id) {
+  static wchar_t text[400];
+  const char *t = tipText(id);
+  if (!t || !MultiByteToWideChar(CP_UTF8, 0, t, -1, text, 400)) return NULL;
+  return text;
 }
 
 static void launchAsUser(const wchar_t *exe);
@@ -1637,6 +1651,7 @@ static void showTrayMenu(void) {
   {
     addHeader(settings, L"Nothing/CMF earphones");
     addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
+    addToggle(settings, ID_CMF_WARN, gCmfWarn, L"Low battery warning");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit settings file");
@@ -1693,6 +1708,7 @@ static void showTrayMenu(void) {
     settingsSetBool("nothingEarphonesLowLagForSteamGames", gCmfGameLag);
     cmfGameUpdate();
   }
+  if (cmd == ID_CMF_WARN) { gCmfWarn = !gCmfWarn; settingsSetBool("nothingEarphonesLowBatteryWarning", gCmfWarn); }
   if (cmd == ID_SETTINGS) settingsEdit();
   if (cmd == ID_UPDATE) { if (gPendingTag[0]) updateInstallPending(); else updateCheck(false); }
   if (cmd == ID_DEBUG) { if (gDebugOn) debugFinish(); else debugStart(); }
@@ -4380,14 +4396,13 @@ static void debugFinish(void) {
 #define FOUND_STEAM_LEARN 268435456
 #define FOUND_ALT_CLICK 536870912
 #define FOUND_ALL     (FOUND_REMAPS_ON | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
-                       FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES | FOUND_JUMP | FOUND_TBCOLORS | \
+                       FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES |  FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
                        FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
   bool runAtStartup, runAsAdmin, checkUpdates;
-  double jump;
   Remap remaps[MAX_REMAPS];
   int remapCount;
   char tbApps[MAX_TB_APPS][64];
@@ -4395,7 +4410,7 @@ typedef struct {
   int tbAppCount;
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
   bool keyRemapsOn, winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag;
-  int cmfWarn;
+  bool cmfWarn;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
   int gameModeCount;
@@ -4631,13 +4646,17 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       st->found |= FOUND_ALT_CLICK;
     } else if (!strcmp(key, "nothingEarphonesLowBatteryWarning") || !strcmp(key, "cmfBudsLowBatteryWarning")) {
       if (key[0] == 'c') st->found |= FOUND_OBSOLETE;
+      bool on;
       char *end;
       long v = strtol(value, &end, 10);
-      if (end == value || *end || v < 0 || v > 100) {
-        snprintf(err, errLen, "nothingEarphonesLowBatteryWarning must be 0 (off) or a percentage, like 10 (line %d)", lineNo);
+      if (end != value && !*end && v >= 0 && v <= 100) {  // a percentage, up to 1.88: rewritten as true/false
+        on = v > 0;
+        st->found |= FOUND_OBSOLETE;
+      } else if (!yamlBool(value, &on)) {
+        snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo);
         return false;
       }
-      st->cmfWarn = (int)v;
+      st->cmfWarn = on;
       st->found |= FOUND_CMF_WARN;
     } else if (!strcmp(key, "plexDarkBarColor")) {
       bool dark;
@@ -4679,14 +4698,7 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       if (!yamlBool(value, flag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= flag == &st->runAtStartup ? FOUND_STARTUP : FOUND_ADMIN;
     } else if (!strcmp(key, "threeFingerDragJumpThreshold")) {
-      char *end;
-      double v = strtod(value, &end);
-      if (end == value || *end || !(v >= 0) || v > 100) {
-        snprintf(err, errLen, "threeFingerDragJumpThreshold must be 0 (off) or a number of mm, like 3 (line %d)", lineNo);
-        return false;
-      }
-      st->jump = v;
-      st->found |= FOUND_JUMP;
+      st->found |= FOUND_OBSOLETE;  // up to 1.88: jumps are now always held back
     } else {
       LOG("settings: ignoring unknown \"%s\"\n", key);
     }
@@ -4752,67 +4764,38 @@ static const char kSecBtd[] =
   "# Sennheiser BTD 700\n"
   "# ======================================================================================\n"
   "\n";
+// Above each on/off setting in settings.yaml: its tooltip text, as comment lines.
+static void helpFromTip(char *out, UINT id) {
+  const char *t = tipText(id);
+  int len = 0, col = 0;
+  out[0] = 0;
+  while (t && *t) {
+    while (*t == ' ') t++;
+    const char *w = t;
+    while (*t && *t != ' ') t++;
+    int wl = (int)(t - w);
+    if (col && col + 1 + wl > 90) { out[len++] = '\n'; col = 0; }
+    if (!col) { out[len++] = '#'; col = 1; }
+    len += sprintf(out + len, " %.*s", wl, w);
+    col += 1 + wl;
+  }
+  if (len) sprintf(out + len, "\n");
+}
+
+static void helpInit(void);
+
 static const char kHelpTop[] =
   "# Win-Helper settings. Changes apply as soon as you save this file. If something in it\n"
   "# is wrong, a notification says what, and the rest still applies.\n";
-static const char kHelpStartup[] =
-  "# Start Win-Helper when you log in:\n"
-  "#   true   start it at login.\n"
-  "#   false  only start it yourself (Start menu > Win-Helper).\n";
-static const char kHelpAdmin[] =
-  "# Admin rights:\n"
-  "#   true   run with admin rights, so remaps and three-finger drag also work in apps that\n"
-  "#          run as administrator. Asks for permission once, then starts without asking.\n"
-  "#   false  run without admin rights. Admin windows don't get remaps or three-finger drag.\n";
-static const char kHelpUpdates[] =
-  "# Updates:\n"
-  "#   true   shortly after Win-Helper starts, check GitHub for a newer version, and offer\n"
-  "#          to install it if there is one.\n"
-  "#   false  only check when you choose Check for updates in the tray menu.\n";
-static const char kHelpDrag[] =
-  "# On Precision Touchpads: put three fingers down and move to drag, as if holding the\n"
-  "# left button:\n"
-  "#   true   on.\n"
-  "#   false  off: three fingers do what Windows does with them (set that up in Settings >\n"
-  "#          Bluetooth & devices > Touchpad > Three-finger gestures).\n";
-static const char kHelpJump[] =
-  "# Protection against touchpads that briefly report a much bigger movement than the real\n"
-  "# one (mostly when a drag starts fast), which makes the cursor jump during a three-finger\n"
-  "# drag:\n"
-  "#   0       off (the default).\n"
-  "#   a size  in mm, like 2: a sudden change of more than this between two touchpad\n"
-  "#           reports is held back until it's clear whether it was real. It never limits\n"
-  "#           how fast you can drag. Try 2 if the cursor jumps when you start a drag fast.\n";
-static const char kHelpSteamGpu[] =
-  "# While G-Helper is running and a Steam window is open:\n"
-  "#   true   on the power brick (not USB-C or battery), the GPU is turned on (Standard\n"
-  "#          mode), so it's ready before you start a game. It goes back to Eco 5 seconds\n"
-  "#          after Steam's windows are closed (or you unplug) and no game is running, if it\n"
-  "#          was in Eco before. If you turn the GPU on or off yourself meanwhile, that's kept.\n"
-  "#   false  leave the GPU alone.\n";
-static const char kHelpSteam[] =
-  "# While G-Helper is running and a Steam game is running:\n"
-  "#   true   the game gets turbo (or its mode in gHelperSteamGameModes), and the mode you\n"
-  "#          had before comes back when it ends. A mode you switch to during the game is\n"
-  "#          kept.\n"
-  "#   false  leave the performance mode alone.\n";
-static const char kHelpVideo[] =
-  "# During fullscreen videos:\n"
-  "#   true   off while a video plays in fullscreen, in any app that shows up in the\n"
-  "#          Windows media controls (Plex, YouTube in Chrome or Edge, VLC, ...). Back on,\n"
-  "#          at G-Helper's brightness, when you pause, leave fullscreen or switch window.\n"
-  "#   false  leave the backlight alone.\n";
-static const char kHelpGamepad[] =
-  "# During gamepad games:\n"
-  "#   true   off while a Steam game's window is in front and a gamepad is connected. Back\n"
-  "#          on when you switch to another window, the game ends or the gamepad\n"
-  "#          disconnects.\n"
-  "#   false  leave the backlight alone.\n";
-static const char kHelpSteamLearn[] =
-  "# Remembering modes for Steam games (while gHelperChangeModesForSteamGames is true):\n"
-  "#   true   when you switch to another mode while a game is running, that mode is used for\n"
-  "#          the game from then on (Win-Helper writes it into gHelperSteamGameModes).\n"
-  "#   false  gHelperSteamGameModes isn't changed; the modes already in it are still used.\n";
+static char kHelpStartup[640];
+static char kHelpAdmin[640];
+static char kHelpUpdates[640];
+static char kHelpDrag[640];
+static char kHelpSteamGpu[640];
+static char kHelpSteam[640];
+static char kHelpVideo[640];
+static char kHelpGamepad[640];
+static char kHelpSteamLearn[640];
 static const char kHelpGameModes[] =
   "# G-Helper performance modes for specific Steam games. Win-Helper fills this in by itself\n"
   "# (see gHelperRememberModesForSteamGames), and you can edit it. One indented line per game:\n"
@@ -4823,63 +4806,20 @@ static const char kHelpGameModes[] =
   "#   gHelperSteamGameModes:\n"
   "#     \"Total War: SHOGUN 2\": balanced\n"
   "# Games not listed get turbo. {} means none. Delete a line to make that game use turbo again.\n";
-static const char kHelpPlexIcon[] =
-  "# Plex app icon:\n"
-  "#   true   the Plex app's windows and shortcuts (Start menu, taskbar pins, desktop) get\n"
-  "#          Win-Helper's Plex icon.\n"
-  "#   false  Plex's own icon.\n";
-static const char kHelpCmfLag[] =
-  "# Low lag mode while a Steam game is running:\n"
-  "#   true   the earbuds' or headphones' low lag mode is turned on when a Steam game starts,\n"
-  "#          so sound keeps up better with the picture, and off again when it ends. Only\n"
-  "#          while they're connected to this PC, and if they have low lag mode.\n"
-  "#   false  leave it alone.\n";
-static const char kHelpCmfWarn[] =
-  "# Low battery warning:\n"
-  "#   0         off.\n"
-  "#   a number  a percentage, like 10: a notification when the left or right earbud (or the\n"
-  "#             headphones) drop to this level or below.\n";
-static const char kHelpPlexColor[] =
-  "# Title bar for the Plex app (Plex.exe), which keeps a light title bar in dark mode:\n"
-  "#   true   dark gray (#1C1C1C), with white text and buttons. Windows 11 only.\n"
-  "#   false  leave it as Plex draws it.\n";
-static const char kHelpPlexAudio[] =
-  "# Plex audio over Bluetooth:\n"
-  "#   true   Plex keeps the audio stream open while a video is paused or you skip (it plays\n"
-  "#          silence), so Bluetooth headphones stay connected and audio doesn't go out of\n"
-  "#          sync afterwards. Win-Helper adds audio-stream-silence=yes to Plex's mpv.conf.\n"
-  "#   false  Win-Helper leaves mpv.conf alone (and takes out the line it added).\n";
-static const char kHelpPlexScan[] =
-  "# Scanning Plex libraries when files change (Plex Media Server on this PC):\n"
-  "#   true   when files are added, removed or renamed in a library's folder, Win-Helper asks\n"
-  "#          Plex to scan that folder as soon as they're complete: not while they're still\n"
-  "#          being copied or downloaded. Many files at once give one scan. All of Plex's\n"
-  "#          library folders are watched, including libraries you add later.\n"
-  "#   false  leave it to Plex.\n";
+static char kHelpPlexIcon[640];
+static char kHelpCmfLag[640];
+static char kHelpCmfWarn[640];
+static char kHelpPlexColor[640];
+static char kHelpPlexAudio[640];
+static char kHelpPlexScan[640];
 static const char kHelpBtdMode[] =
   "# Without the dongle, this does nothing. Its mode can be switched any time from the tray\n"
   "# menu (Sennheiser BTD 700 > Mode).\n"
   "\n";
-static const char kHelpBtdGames[] =
-  "# The dongle's mode while a Steam game is running:\n"
-  "#   true   gaming (low latency), so sound keeps up with the picture. When the game ends,\n"
-  "#          the dongle goes back to high quality.\n"
-  "#   false  leave the mode alone.\n";
-static const char kHelpRemapsOn[] =
-  "# Key remaps:\n"
-  "#   true   on: the key remap settings below apply.\n"
-  "#   false  off: the Windows keys, Alt+click and all shortcuts do what they normally do.\n"
-  "#          The settings below stay as they are, for when you turn this back on.\n";
-static const char kHelpAltClick[] =
-  "# Alt+click (while keyRemapsEnabled is true):\n"
-  "#   true   Alt+click gives a plain right-click, and a three-finger drag started with Alt\n"
-  "#          held is a right-button drag.\n"
-  "#   false  an ordinary Alt+click.\n";
-static const char kHelpWinCtrl[] =
-  "# The Windows keys (while keyRemapsEnabled is true):\n"
-  "#   true   both Windows keys work as Ctrl, like Cmd on a Mac: Win+C copies, Win+V\n"
-  "#          pastes, and so on. Left Alt+W then gives you the Windows key.\n"
-  "#   false  normal Windows keys, and left Alt+W is just Alt+W.\n";
+static char kHelpBtdGames[640];
+static char kHelpRemapsOn[640];
+static char kHelpAltClick[640];
+static char kHelpWinCtrl[640];
 static const char kHelpRemaps[] =
   "# Shortcuts that send other keys (while keyRemapsEnabled is true). One indented line\n"
   "# per remap:\n"
@@ -4898,6 +4838,28 @@ static const char kHelpRemaps[] =
   "#               Ctrl++). Keys containing # or : need quotes: \"Ctrl+#\": Delete\n"
   "# A remap only happens with exactly those modifiers held: Ctrl+D isn't Ctrl+Shift+D.\n"
   "# {} turns them all off; delete keyRemaps to get the default remaps back.\n";
+
+static void helpInit(void) {
+  helpFromTip(kHelpStartup, ID_STARTUP);
+  helpFromTip(kHelpAdmin, ID_ADMIN);
+  helpFromTip(kHelpUpdates, ID_AUTOUPDATE);
+  helpFromTip(kHelpDrag, ID_DRAG);
+  helpFromTip(kHelpSteamGpu, ID_STEAM_GPU);
+  helpFromTip(kHelpSteam, ID_STEAM);
+  helpFromTip(kHelpSteamLearn, ID_STEAM_LEARN);
+  helpFromTip(kHelpVideo, ID_VIDEO);
+  helpFromTip(kHelpGamepad, ID_GAMEPAD);
+  helpFromTip(kHelpPlexIcon, ID_PLEXICON);
+  helpFromTip(kHelpCmfLag, ID_CMF_GAMELAG);
+  helpFromTip(kHelpCmfWarn, ID_CMF_WARN);
+  helpFromTip(kHelpPlexColor, ID_PLEXDARK);
+  helpFromTip(kHelpPlexAudio, ID_PLEXAUDIO);
+  helpFromTip(kHelpPlexScan, ID_PLEXSCAN);
+  helpFromTip(kHelpBtdGames, ID_BTDGAMING);
+  helpFromTip(kHelpRemapsOn, ID_REMAPS);
+  helpFromTip(kHelpAltClick, ID_ALTCLICK);
+  helpFromTip(kHelpWinCtrl, ID_WINCTRL);
+}
 
 // Writes a key or value, quoted only if YAML would otherwise misread it.
 static void yamlPut(FILE *f, const char *text) {
@@ -4981,13 +4943,10 @@ static void settingsWrite(void) {
   settingsBackup(path);
   FILE *f = settingsOpenWrite(path, tmp);
   if (!f) return;
-  char jump[32];
-  snprintf(jump, sizeof jump, gJumpMm == floor(gJumpMm) ? "%.0f" : "%g", gJumpMm);
   fprintf(f, "%s\n%s%srunAtStartup: %s\n\n%srunAsAdministrator: %s\n\n%scheckForUpdatesOnStart: %s\n\n", kHelpTop,
           kSecGeneral, kHelpStartup, gRunAtStartup ? "true" : "false", kHelpAdmin, gRunAsAdmin ? "true" : "false",
           kHelpUpdates, gCheckUpdates ? "true" : "false");
-  fprintf(f, "%s%sthreeFingerDrag: %s\n\n%sthreeFingerDragJumpThreshold: %s\n\n", kSecDrag, kHelpDrag,
-          gThreeFingerDrag ? "true" : "false", kHelpJump, jump);
+  fprintf(f, "%s%sthreeFingerDrag: %s\n\n", kSecDrag, kHelpDrag, gThreeFingerDrag ? "true" : "false");
   fprintf(f, "%s%skeyRemapsEnabled: %s\n\n%skeyRemapsWindowsKeysAsCtrl: %s\n\n%skeyRemapsAltClickAsRightClick: %s\n\n%s",
           kSecRemaps, kHelpRemapsOn, gKeyRemapsOn ? "true" : "false", kHelpWinCtrl, gWinAsCtrl ? "true" : "false", kHelpAltClick,
           gAltClick ? "true" : "false", kHelpRemaps);
@@ -5017,8 +4976,8 @@ static void settingsWrite(void) {
           plexDarkBar() ? "true" : "false", kHelpPlexIcon, gPlexIcon ? "true" : "false");
   fprintf(f, "\n%s%s%ssennheiserBtd700GamingModeForSteamGames: %s\n", kSecBtd, kHelpBtdMode, kHelpBtdGames,
           gBtdGaming ? "true" : "false");
-  fprintf(f, "\n%s%snothingEarphonesLowLagForSteamGames: %s\n\n%snothingEarphonesLowBatteryWarning: %d\n", kSecCmf, kHelpCmfLag,
-          gCmfGameLag ? "true" : "false", kHelpCmfWarn, gCmfWarnAt);
+  fprintf(f, "\n%s%snothingEarphonesLowLagForSteamGames: %s\n\n%snothingEarphonesLowBatteryWarning: %s\n", kSecCmf, kHelpCmfLag,
+          gCmfGameLag ? "true" : "false", kHelpCmfWarn, gCmfWarn ? "true" : "false");
   settingsCloseWrite(f, path, tmp);
 }
 
@@ -5130,7 +5089,6 @@ static void settingsSetGameMode(const char *game, int mode) {
 static void settingsApply(Settings *st, bool userEdit) {
   // Defaults for what the file leaves out.
   if (!(st->found & FOUND_REMAPS)) defaultRemaps(st->remaps, &st->remapCount);
-  bool dragChanged = st->jump != gJumpMm;
   bool startupChanged = st->runAtStartup != gRunAtStartup || st->runAsAdmin != gRunAsAdmin;
   AcquireSRWLockShared(&gRemapLock);
   bool remapsChanged = st->remapCount != gRemapCount ||
@@ -5139,7 +5097,6 @@ static void settingsApply(Settings *st, bool userEdit) {
   gRunAtStartup = st->runAtStartup;
   gRunAsAdmin = st->runAsAdmin;
   gCheckUpdates = st->checkUpdates;
-  gJumpMm = st->jump;
   gKeyRemapsOn = st->keyRemapsOn;
   gWinAsCtrl = st->winAsCtrl;
   gAltClick = st->altClick;
@@ -5159,7 +5116,7 @@ static void settingsApply(Settings *st, bool userEdit) {
     gPlexIcon = st->plexIcon;
     iconsUpdate();
   }
-  gCmfWarnAt = st->cmfWarn;
+  gCmfWarn = st->cmfWarn;
   if (st->cmfGameLag != gCmfGameLag) {
     gCmfGameLag = st->cmfGameLag;
     if (gWnd) cmfGameUpdate();
@@ -5194,8 +5151,8 @@ static void settingsApply(Settings *st, bool userEdit) {
   gBtdGaming = st->btdGaming;
   if (btdChanged && gBtdPresent) btdApply(false);
   LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
-      "threeFingerDragJumpThreshold %.1f, %d title bar colors, %d key remaps, keyRemapsEnabled %d, keyRemapsWindowsKeysAsCtrl %d\n",
-      gRunAtStartup, gRunAsAdmin, gCheckUpdates, gJumpMm, gTbAppCount, gRemapCount, gKeyRemapsOn, gWinAsCtrl);
+      "%d title bar colors, %d key remaps, keyRemapsEnabled %d, keyRemapsWindowsKeysAsCtrl %d\n",
+      gRunAtStartup, gRunAsAdmin, gCheckUpdates, gTbAppCount, gRemapCount, gKeyRemapsOn, gWinAsCtrl);
   if (st->skipped[0]) LOG("settings: skipped %s\n", st->skipped);
   // From an older version: add missing settings (and the explanation), drop removed ones.
   // Settings added since: insert just those, keeping the user's file (and comments) as is.
@@ -5205,10 +5162,9 @@ static void settingsApply(Settings *st, bool userEdit) {
   if (st->skipped[0]) {
     _snwprintf(gSettingsError, 256, L"Skipped %hs. The other settings are applied.", st->skipped);
     if (gWnd) { trayNotify(L"Some key remaps were skipped", gSettingsError); gSettingsError[0] = 0; }
-  } else if (userEdit && (dragChanged || remapsChanged || tbChanged)) {
+  } else if (userEdit && (remapsChanged || tbChanged)) {
     wchar_t msg[200];
-    _snwprintf(msg, 200, L"%d key remaps active. Jump threshold %g mm%ls. Plex dark title bar %ls.",
-               gRemapCount, gJumpMm, gJumpMm <= 0 ? L" (off)" : L"", gTbAppCount ? L"on" : L"off");
+    _snwprintf(msg, 200, L"%d key remaps active. Plex dark title bar %ls.", gRemapCount, gTbAppCount ? L"on" : L"off");
     trayNotify(L"Win-Helper settings applied", msg);
   }
   if (userEdit && startupChanged && gWnd) applyStartup();
@@ -5217,17 +5173,16 @@ static void settingsApply(Settings *st, bool userEdit) {
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
   st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->keyRemapsOn = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = true;
-  st->cmfWarn = 10;  // for anything the file leaves out
+  st->cmfWarn = true;  // for anything the file leaves out
   st->tbAppCount = 1;  // plexDarkBarColor: true
   snprintf(st->tbApps[0], 64, "Plex.exe");
   st->tbColors[0] = PLEX_DARK_BAR;
-  st->jump = 0;  // off: only some touchpads need it
 }
 
 
 // Are all of this version's explanations in the file? (Its own comments may be anywhere.)
 static bool settingsDocsCurrent(const char *text) {
-  static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpJump, kHelpPlexColor,
+  static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpPlexColor,
                                        kHelpPlexAudio, kHelpPlexScan,
                                        kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
                                        kHelpBtdGames, kHelpRemapsOn, kHelpWinCtrl, kHelpAltClick, kHelpRemaps, kSecGeneral, kSecDrag,
@@ -5616,7 +5571,7 @@ static void cleanUpdateDownloads(void) {
 // Bluetooth addresses and the UUID.
 
 static bool gCmfGameLag = true;  // settings.yaml: nothingEarphonesLowLagForSteamGames
-static int gCmfWarnAt = 10;      // settings.yaml: nothingEarphonesLowBatteryWarning (0 = off)
+#define CMF_WARN_AT 10           // %: the low battery warning (settings.yaml: nothingEarphonesLowBatteryWarning)
 
 typedef struct {
   bool connected;
@@ -6081,8 +6036,8 @@ static void cmfChanged(void) {
   static const wchar_t *const sides[3] = { L"The left earbud", L"The right earbud", L"The battery" };
   for (int i = 0; i < 3 && s.connected; i++) {
     if (levels[i] < 0) continue;
-    if (charging[i] || levels[i] > gCmfWarnAt) { gCmfWarned[i] = false; continue; }
-    if (gCmfWarnAt > 0 && !gCmfWarned[i]) {
+    if (charging[i] || levels[i] > CMF_WARN_AT) { gCmfWarned[i] = false; continue; }
+    if (gCmfWarn && !gCmfWarned[i]) {
       gCmfWarned[i] = true;
       wchar_t msg[128];
       _snwprintf(msg, 128, L"%ls is at %d%%.", sides[i], levels[i]);
@@ -6780,6 +6735,7 @@ static int run(void) {
 }
 
 int WINAPI wWinMain(HINSTANCE a, HINSTANCE b, PWSTR c, int d) {
+  helpInit();  // settings.yaml's explanations, from the tooltips
   (void)a; (void)b; (void)c; (void)d;
   return run();
 }
