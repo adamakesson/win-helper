@@ -15,8 +15,8 @@ Small Windows background app with a set of tweaks for a Windows computer:
 
 - **Three-finger drag** on Precision Touchpads: put three fingers down and move to drag
   windows or select text, as if holding the left button.
-- **Keyboard**: the Windows keys act as Ctrl, Alt+click is a right-click, and key remaps
-  that send other keys, which you can change in the settings file (see [Keyboard](#keyboard)).
+- **Keyboard**: the Windows keys act as Ctrl, Alt+click is a right-click, Mac-style
+  keyboard shortcuts, and key remaps of your own (see [Keyboard](#keyboard)).
 - **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
   (see [Keyboard backlight](#keyboard-backlight)).
 - **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on (on the power
@@ -59,9 +59,9 @@ and contains none of its code.
 
 ## Keyboard
 
-Keyboard has three parts: the Windows keys as Ctrl, Alt+click as right-click, and
-key remaps. The first two are switched on and off in the tray menu (**Keyboard** section);
-the key remaps are a list in the settings file.
+Keyboard has four parts: the Windows keys as Ctrl, Alt+click as right-click, keyboard
+shortcuts, and custom key remaps. The first three are switched on and off in the tray menu
+(**Keyboard** section); the custom key remaps are a list in a file of their own.
 
 ### Windows keys as Ctrl
 
@@ -81,9 +81,9 @@ started with Alt held is a right-button drag. `keyboardAltClickAsRightClick: fal
 icon → **Alt+click as right-click**) turns this part off. (Ctrl+click, and
 Win+click, which is Ctrl+click, stay as they are.)
 
-### Key remaps
+### Keyboard shortcuts
 
-Key combinations that send other keys instead. These are the defaults:
+Built-in key combinations that send other keys instead:
 
 | Keys | Result |
 |---|---|
@@ -91,21 +91,23 @@ Key combinations that send other keys instead. These are the defaults:
 | Ctrl+D, Ctrl+Backspace | Delete |
 | Ctrl+Shift+3 | Win+PrintScreen (screenshot, saved to Pictures) |
 | Ctrl+Shift+4 | Win+Shift+S (snip part of the screen) |
-| Ctrl+I | Ctrl+Shift+C |
+
+`keyboardShortcuts: false` (tray icon → **Keyboard shortcuts**) turns them off. A custom
+key remap for the same keys wins over a shortcut.
 
 "Ctrl" includes the Windows keys (while they act as Ctrl). A remap only fires with exactly
 those modifiers held, the way AutoHotkey hotkeys do: Ctrl+D doesn't fire for Ctrl+Shift+D.
 Modifiers that aren't part of the keys sent are released for that moment, so Ctrl+D sends
-a plain Delete.
+a plain Delete. The same goes for custom key remaps.
 
 ### Custom key remaps
 
-The remaps are in a file of their own, `%APPDATA%\Win-Helper\key-remaps.yaml` (tray icon → **Edit key remaps**), one line
+Your own key remaps are in a file of their own, `%APPDATA%\Win-Helper\key-remaps.yaml` (tray icon → **Edit key remaps**), one line
 each, `keys you press: keys sent instead`. Changes apply as soon as you save:
 
 ```yaml
-Ctrl+D: Delete
 Ctrl+H: Win+M
+Ctrl+I: Ctrl+Shift+C  # opens the Inspector in Chrome
 ```
 
 - Keys are written as modifiers joined with `+`, then one key: `Ctrl+Shift+7`.
@@ -119,7 +121,10 @@ Ctrl+H: Win+M
   they act as Ctrl (then `Alt+W` is reserved for the Windows key). `Alt` is the plain Alt key: AltGr always keeps
   typing its characters, even when Alt with the same key is remapped.
 - An entry with a mistake is skipped, with a notification saying why; the others still
-  work. A file with no lines turns them all off; deleting the file brings the defaults back.
+  work. A new file has none.
+- Up to version 1.96 the keyboard shortcuts were lines in this file (and Ctrl+I: Ctrl+Shift+C
+  was one of them). A newer version takes those lines out by itself, and keeps Ctrl+I as a
+  remap of your own.
 
 ## Keyboard backlight
 
@@ -384,6 +389,7 @@ checkForUpdatesOnStart: true
 threeFingerDrag: true
 keyboardWindowsKeysAsCtrl: true
 keyboardAltClickAsRightClick: true
+keyboardShortcuts: true
 keyboardBacklightOffOnFullscreenVideoPlayback: true
 keyboardBacklightOffForGamepadGames: true
 gHelperEnableGpuWhileSteamOpen: true
@@ -422,6 +428,7 @@ always be copied back from there.
 | `threeFingerDrag` | Three-finger drag on or off. `true` by default |
 | `keyboardWindowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows keys as Ctrl](#windows-keys-as-ctrl). `true` by default |
 | `keyboardAltClickAsRightClick` | Alt+click as a right-click, and a three-finger drag started with Alt as a right-button drag, see [Alt+click as right-click](#altclick-as-right-click). `true` by default |
+| `keyboardShortcuts` | The built-in keyboard shortcuts, see [Keyboard shortcuts](#keyboard-shortcuts). `true` by default |
 | `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
 | `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
 | `gHelperEnableGpuWhileSteamOpen` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |

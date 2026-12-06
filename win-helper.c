@@ -175,6 +175,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltClickAsRi
 #define ID_PLEXDARK 133
 #define ID_TRAY_AUDIO 134
 #define ID_TRAY_PAD 135
+#define ID_SHORTCUTS 136
 #define ID_CMF_FIRST 150
 #define ID_CMF_ANC 150   // noise cancellation
 #define ID_CMF_LAG 155
@@ -211,6 +212,7 @@ static void debugLog(const char *fmt, ...);
 static void debugStart(void);
 static void debugFinish(void);
 static void listEdit(bool remaps);
+static void remapsRebuild(void);
 static void settingsLoad(bool userEdit);
 static void settingsWrite(void);
 static void settingsSetBool(const char *name, bool value);
@@ -955,12 +957,14 @@ static Remap gRemaps[MAX_REMAPS];
 static int gRemapCount;
 static SRWLOCK gRemapLock = SRWLOCK_INIT;
 
-static const char *const kDefaultRemaps[][2] = {
+// The built-in keyboard shortcuts (settings.yaml: keyboardShortcuts). The user's own remaps
+// (key-remaps.yaml) win for the same keys.
+static const char *const kShortcuts[][2] = {
   { "Ctrl+Q", "Alt+F4" },
   { "Ctrl+D", "Delete" },           { "Ctrl+Backspace", "Delete" },
   { "Ctrl+Shift+3", "Win+PrintScreen" }, { "Ctrl+Shift+4", "Win+Shift+S" },
-  { "Ctrl+I", "Ctrl+Shift+C" },
 };
+static volatile bool gShortcutsOn = true;  // settings.yaml: keyboardShortcuts
 
 static const struct { const char *name; UINT vk; } kKeyNames[] = {
   { "Delete", VK_DELETE }, { "Del", VK_DELETE }, { "Backspace", VK_BACK }, { "Enter", VK_RETURN },
@@ -1046,11 +1050,11 @@ static bool addRemap(Remap *list, int *count, const char *from, const char *to, 
   return true;
 }
 
-// Adds the default keyboardRemaps to what the list already has.
-static void defaultRemaps(Remap *list, int *count) {
+// Adds the built-in keyboard shortcuts to what the list already has.
+static void addShortcuts(Remap *list, int *count) {
   char why[160];
-  for (size_t i = 0; i < sizeof kDefaultRemaps / sizeof *kDefaultRemaps; i++)
-    addRemap(list, count, kDefaultRemaps[i][0], kDefaultRemaps[i][1], why, sizeof why);
+  for (size_t i = 0; i < sizeof kShortcuts / sizeof *kShortcuts; i++)
+    addRemap(list, count, kShortcuts[i][0], kShortcuts[i][1], why, sizeof why);
 }
 
 static void setRemaps(const Remap *list, int count) {
@@ -1479,6 +1483,7 @@ static const char *tipText(UINT id) {
     case ID_DRAG: return "On Precision Touchpads: put three fingers down and move to drag, as if holding the left button.";
     case ID_RELEARN: return "Forget the learned pointer speed and learn it again while you move one finger normally.";
     case ID_WINCTRL: return "Both Windows keys work as Ctrl, like Cmd on a Mac: Win+C copies, Win+V pastes. Left Alt+W gives you the Windows key.";
+    case ID_SHORTCUTS: return "Ctrl+Q closes the window, Ctrl+D and Ctrl+Backspace delete, and Ctrl+Shift+3 and Ctrl+Shift+4 take screenshots.";
     case ID_ALTCLICK: return "Alt+click gives a right-click, and a three-finger drag started with Alt held is a right-button drag.";
     case ID_VIDEO: return "Off while a video plays in fullscreen. Back on when you pause, leave fullscreen or switch window.";
     case ID_GAMEPAD: return "Off while a Steam game's window is in front and a gamepad is connected.";
@@ -1609,6 +1614,7 @@ static void showTrayMenu(void) {
   addHeader(settings, L"Keyboard");
   addToggle(settings, ID_WINCTRL, gWinAsCtrl, L"Windows keys as Ctrl");
   addToggle(settings, ID_ALTCLICK, gAltClick, L"Alt+click as right-click");
+  addToggle(settings, ID_SHORTCUTS, gShortcutsOn, L"Keyboard shortcuts");
   AppendMenuW(settings, MF_STRING, ID_EDIT_REMAPS, L"Edit key remaps");
   AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   {
@@ -1704,6 +1710,7 @@ static void showTrayMenu(void) {
   if (cmd == ID_CMF_WARN) { gCmfWarn = !gCmfWarn; settingsSetBool("nothingEarphonesLowBatteryWarning", gCmfWarn); }
   if (cmd == ID_TRAY_AUDIO) { gTrayAudio = !gTrayAudio; settingsSetBool("deviceTrayIconsAudioDevice", gTrayAudio); audioTrayUpdate(); }
   if (cmd == ID_TRAY_PAD) { gTrayPad = !gTrayPad; settingsSetBool("deviceTrayIconsGamepad", gTrayPad); padCheck(); }
+  if (cmd == ID_SHORTCUTS) { gShortcutsOn = !gShortcutsOn; settingsSetBool("keyboardShortcuts", gShortcutsOn); remapsRebuild(); }
   if (cmd == ID_EDIT_REMAPS) listEdit(true);
   if (cmd == ID_EDIT_MODES) listEdit(false);
   if (cmd == ID_UPDATE) { if (gPendingTag[0]) updateInstallPending(); else updateCheck(false); }
@@ -4352,7 +4359,7 @@ static void debugFinish(void) {
 #define FOUND_DRAG    524288
 #define FOUND_PLEX_SCAN 1048576
 #define FOUND_PLEX_AUDIO 2097152
-#define FOUND_REMAPS_ON 4194304
+#define FOUND_SHORTCUTS 4194304
 #define FOUND_WIN_CTRL 8388608
 #define FOUND_PLEX_ICON 16777216
 #define FOUND_STEAM_GPU 33554432
@@ -4360,7 +4367,7 @@ static void debugFinish(void) {
 #define FOUND_CMF_WARN 134217728
 #define FOUND_STEAM_LEARN 268435456
 #define FOUND_ALT_CLICK 536870912
-#define FOUND_ALL     (FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
+#define FOUND_ALL     (FOUND_SHORTCUTS | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
                        FOUND_STARTUP | FOUND_ADMIN | FOUND_UPDATES |  FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
                        FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO | FOUND_TRAY_AUDIO | FOUND_TRAY_PAD)
@@ -4373,7 +4380,7 @@ typedef struct {
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
-  bool winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag, trayAudio, trayPad;
+  bool shortcuts, winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag, trayAudio, trayPad;
   bool cmfWarn;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
@@ -4547,6 +4554,9 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
         return false;
       }
       st->found |= FOUND_WIN_CTRL;
+    } else if (!strcmp(key, "keyboardShortcuts")) {
+      if (!yamlBool(value, &st->shortcuts)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_SHORTCUTS;
     } else if (!strcmp(key, "threeFingerDrag")) {
       if (!yamlBool(value, &st->threeFingerDrag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_DRAG;
@@ -4782,6 +4792,7 @@ static const char kHelpBtdMode[] =
 static char kHelpBtdGames[640];
 static char kHelpAltClick[640];
 static char kHelpWinCtrl[640];
+static char kHelpShortcuts[640];
 static char kHelpTrayAudio[640];
 static char kHelpTrayPad[640];
 static const char kHelpRemaps[] =  // key-remaps.yaml
@@ -4800,7 +4811,8 @@ static const char kHelpRemaps[] =  // key-remaps.yaml
   "#               that has its own key on your keyboard layout, like < or ´ (+ is written\n"
   "#               Ctrl++). Keys containing # or : need quotes: \"Ctrl+#\": Delete\n"
   "# A remap only happens with exactly those modifiers held: Ctrl+D isn't Ctrl+Shift+D.\n"
-  "# With no lines, there are no remaps. Delete this file to get the default remaps back.\n"
+  "# The built-in keyboard shortcuts (keyboardShortcuts in settings.yaml) apply too; a line\n"
+  "# here for the same keys wins.\n"
   "\n";
 
 static void helpInit(void) {
@@ -4822,6 +4834,7 @@ static void helpInit(void) {
   helpFromTip(kHelpBtdGames, ID_BTDGAMING);
   helpFromTip(kHelpAltClick, ID_ALTCLICK);
   helpFromTip(kHelpWinCtrl, ID_WINCTRL);
+  helpFromTip(kHelpShortcuts, ID_SHORTCUTS);
   helpFromTip(kHelpTrayAudio, ID_TRAY_AUDIO);
   helpFromTip(kHelpTrayPad, ID_TRAY_PAD);
 }
@@ -4922,6 +4935,7 @@ static void settingsWrite(void) {
   fprintf(f, "%s%sthreeFingerDrag: %s\n\n", kSecDrag, kHelpDrag, gThreeFingerDrag ? "true" : "false");
   fprintf(f, "%s%skeyboardWindowsKeysAsCtrl: %s\n\n%skeyboardAltClickAsRightClick: %s\n\n",
           kSecRemaps, kHelpWinCtrl, gWinAsCtrl ? "true" : "false", kHelpAltClick, gAltClick ? "true" : "false");
+  fprintf(f, "%skeyboardShortcuts: %s\n\n", kHelpShortcuts, gShortcutsOn ? "true" : "false");
   fprintf(f, "%s%skeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%skeyboardBacklightOffForGamepadGames: %s\n\n",
           kSecBacklight, kHelpVideo, gVideoBacklight ? "true" : "false", kHelpGamepad, gGamepadBacklight ? "true" : "false");
   fprintf(f, "%s%sgHelperEnableGpuWhileSteamOpen: %s\n\n%sgHelperChangeModesForSteamGames: %s\n\n%sgHelperRememberModesForSteamGames: %s\n",
@@ -5019,6 +5033,10 @@ static void settingsApply(Settings *st, bool userEdit) {
   gCheckUpdates = st->checkUpdates;
   gWinAsCtrl = st->winAsCtrl;
   gAltClick = st->altClick;
+  if (st->shortcuts != gShortcutsOn) {
+    gShortcutsOn = st->shortcuts;
+    remapsRebuild();
+  }
   bool tbChanged = st->tbAppCount != gTbAppCount;
   for (int i = 0; i < st->tbAppCount; i++) {
     wchar_t name[64];
@@ -5082,7 +5100,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = true;
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = true;
   st->cmfWarn = true;  // for anything the file leaves out
   st->tbAppCount = 1;  // plexDarkBarColor: true
   snprintf(st->tbApps[0], 64, "Plex.exe");
@@ -5095,7 +5113,7 @@ static bool settingsDocsCurrent(const char *text) {
   static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpPlexColor,
                                        kHelpPlexAudio, kHelpPlexScan,
                                        kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpVideo, kHelpGamepad, kHelpBtdMode,
-                                       kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kSecGeneral, kSecDrag,
+                                       kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kHelpShortcuts, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecSteam, kSecBacklight, kSecBtd,
                                        kSecCmf, kHelpCmfLag, kHelpCmfWarn, kSecTray, kHelpTrayAudio, kHelpTrayPad };
   static char plain[65536];  // without the \r an editor may have added
@@ -5227,6 +5245,60 @@ static int listRead(const wchar_t *path, FILETIME *time, char *text, size_t size
   return 1;
 }
 
+static RemapList gCustomRemaps;  // key-remaps.yaml as last applied
+static bool gStripShortcuts;     // from 1.96 or older: take the built-in shortcuts out of key-remaps.yaml
+
+// The remaps in use: the built-in shortcuts (if on), then key-remaps.yaml's (which win).
+static void remapsRebuild(void) {
+  static Remap list[MAX_REMAPS];
+  int count = 0;
+  char why[160];
+  if (gShortcutsOn) addShortcuts(list, &count);
+  for (int i = 0; i < gCustomRemaps.count; i++)
+    addRemap(list, &count, gCustomRemaps.list[i].fromText, gCustomRemaps.list[i].toText, why, sizeof why);
+  setRemaps(list, count);
+}
+
+// Up to 1.96, key-remaps.yaml (and settings.yaml before it) held the defaults, which are now
+// the built-in keyboard shortcuts: their lines go, once. Ctrl+I: Ctrl+Shift+C is no longer
+// built in: it stays, as the user's own, with a note. Returns true if text changed.
+static bool remapsStripShortcuts(char *text, size_t size) {
+  static char out[65536], line[512];
+  size_t o = 0;
+  bool changed = false;
+  for (char *l = text; *l;) {
+    char *next = strchr(l, '\n');
+    next = next ? next + 1 : l + strlen(l);
+    size_t len = (size_t)(next - l);
+    snprintf(line, sizeof line, "%.*s", (int)len, l);
+    line[strcspn(line, "\r\n")] = 0;
+    bool hasComment = strchr(line, '#') != NULL;
+    yamlStripComment(line);
+    char *content = yamlTrim(line), *k, *v, key[64], value[64];
+    if (content[0] == '-' && (content[1] == ' ' || content[1] == 0)) content = yamlTrim(content + 1);
+    int match = -1;  // a built-in shortcut, or -2: Ctrl+I
+    if (yamlSplit(content, &k, &v) && yamlScalar(k, key, sizeof key) && yamlScalar(v, value, sizeof value)) {
+      for (size_t i = 0; i < sizeof kShortcuts / sizeof *kShortcuts; i++)
+        if (!_stricmp(key, kShortcuts[i][0]) && !_stricmp(value, kShortcuts[i][1])) match = (int)i;
+      if (!_stricmp(key, "Ctrl+I") && !_stricmp(value, "Ctrl+Shift+C") && !hasComment) match = -2;
+    }
+    if (match >= 0) {
+      changed = true;  // dropped
+    } else if (match == -2) {
+      size_t body = strcspn(l, "\r\n");
+      o += (size_t)snprintf(out + o, sizeof out - o, "%.*s  # opens the Inspector in Chrome%.*s", (int)body, l,
+                            (int)(len - body), l + body);
+      changed = true;
+    } else {
+      o += (size_t)snprintf(out + o, sizeof out - o, "%.*s", (int)len, l);
+    }
+    if (o >= sizeof out) return false;  // (too long: leave it)
+    l = next;
+  }
+  if (changed) snprintf(text, size, "%s", out);
+  return changed;
+}
+
 static void remapsLoad(bool userEdit) {
   static RemapList r;  // big: not on the stack
   static char text[65536];
@@ -5235,17 +5307,20 @@ static void remapsLoad(bool userEdit) {
   memset(&r, 0, sizeof r);
   int got = listRead(path, &gRemapsTime, text, sizeof text);
   if (got == 0) return;
-  if (got < 0) {  // first run (or deleted): the default remaps
-    char lines[2048] = "";
-    for (size_t i = 0; i < sizeof kDefaultRemaps / sizeof *kDefaultRemaps; i++) {
-      size_t used = strlen(lines);
-      snprintf(lines + used, sizeof lines - used, "%s: %s\n", kDefaultRemaps[i][0], kDefaultRemaps[i][1]);
-    }
-    listWrite(path, kHelpRemaps, lines);
-    defaultRemaps(r.list, &r.count);
-    setRemaps(r.list, r.count);
-    LOG("key remaps: created key-remaps.yaml with the defaults\n");
+  if (got < 0) {  // first run (or deleted): none of the user's own
+    gStripShortcuts = false;
+    listWrite(path, kHelpRemaps, "");
+    memset(&gCustomRemaps, 0, sizeof gCustomRemaps);
+    remapsRebuild();
+    LOG("key remaps: created key-remaps.yaml\n");
     return;
+  }
+  if (gStripShortcuts) {
+    gStripShortcuts = false;
+    if (remapsStripShortcuts(text, sizeof text)) {
+      listWrite(path, "", text);
+      LOG("key remaps: the built-in keyboard shortcuts taken out of key-remaps.yaml\n");
+    }
   }
   char err[200];
   if (!parseList(text, remapEntry, &r, err, sizeof err)) {
@@ -5254,8 +5329,9 @@ static void remapsLoad(bool userEdit) {
     if (gWnd) { trayNotify(L"Key remaps not applied", gSettingsError); gSettingsError[0] = 0; }
     return;
   }
-  setRemaps(r.list, r.count);
-  LOG("key remaps: %d\n", r.count);
+  gCustomRemaps = r;
+  remapsRebuild();
+  LOG("key remaps: %d of your own, keyboard shortcuts %s\n", r.count, gShortcutsOn ? "on" : "off");
   if (r.skipped[0]) {
     LOG("key remaps: skipped %s\n", r.skipped);
     _snwprintf(gSettingsError, 256, L"Skipped %hs. The other key remaps are applied.", r.skipped);
@@ -5366,6 +5442,7 @@ static void settingsFileLoad(bool userEdit) {
     return;
   }
   gSettingsLoaded = true;
+  if (!(st.found & FOUND_SHORTCUTS)) gStripShortcuts = true;  // from 1.96 or older (see remapsStripShortcuts)
   listsMigrate(&st);
   if (!settingsDocsCurrent(text)) {  // explanations from an older version: rewritten, values kept
     LOG("settings: updating the explanations in settings.yaml\n");
