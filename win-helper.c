@@ -155,7 +155,8 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltClickAsRi
 #define ID_STARTUP 102
 #define ID_ADMIN 106
 #define ID_DEBUG 103
-#define ID_SETTINGS 104
+#define ID_EDIT_REMAPS 104
+#define ID_EDIT_MODES 109
 #define ID_UPDATE 105
 #define ID_AUTOUPDATE 107
 #define ID_ABOUT 108
@@ -209,7 +210,7 @@ static void debugLog(const char *fmt, ...);
 #define LOG(...) do { if (gDebugOn) debugLog(__VA_ARGS__); } while (0)
 static void debugStart(void);
 static void debugFinish(void);
-static void settingsEdit(void);
+static void listEdit(bool remaps);
 static void settingsLoad(bool userEdit);
 static void settingsWrite(void);
 static void settingsSetBool(const char *name, bool value);
@@ -1493,7 +1494,8 @@ static const char *tipText(UINT id) {
     case ID_TRAY_AUDIO: return "A tray icon with the battery and controls of connected Nothing/CMF earphones.";
     case ID_TRAY_PAD: return "A tray icon with the battery of a connected wireless Xbox controller.";
     case ID_CMF_GAMELAG: return "Low lag mode while a Steam game is running, so sound keeps up better with the picture. Off again when it ends.";
-    case ID_SETTINGS: return "Open settings.yaml. Changes apply when you save.";
+    case ID_EDIT_REMAPS: return "Open key-remaps.yaml: key combinations that send other keys. Changes apply when you save.";
+    case ID_EDIT_MODES: return "Open g-helper-game-modes.yaml: Steam games' own G-Helper modes. Changes apply when you save.";
     case ID_UPDATE: return "Check GitHub for a newer version of Win-Helper, or install the one that was found.";
     case ID_DEBUG: return "Log what Win-Helper does. When you finish (or press Esc), the log is saved to your desktop.";
     case ID_QUIT: return "Close Win-Helper until you start it again.";
@@ -1607,6 +1609,7 @@ static void showTrayMenu(void) {
   addHeader(settings, L"Keyboard");
   addToggle(settings, ID_WINCTRL, gWinAsCtrl, L"Windows keys as Ctrl");
   addToggle(settings, ID_ALTCLICK, gAltClick, L"Alt+click as right-click");
+  AppendMenuW(settings, MF_STRING, ID_EDIT_REMAPS, L"Edit key remaps");
   AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   {
     addHeader(settings, L"Keyboard backlight");
@@ -1619,6 +1622,7 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_STEAM_GPU, gSteamGpu, L"Enable GPU while Steam is open");
     addToggle(settings, ID_STEAM, gSteamModes, L"Change modes for Steam games");
     addToggle(settings, ID_STEAM_LEARN, gSteamLearn, L"Remember mode for Steam games");
+    AppendMenuW(settings, MF_STRING, ID_EDIT_MODES, L"Edit game modes");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {
@@ -1646,8 +1650,6 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_TRAY_PAD, gTrayPad, L"Gamepad");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
-  AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit settings file");
-  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, MF_STRING | (gUpdateBusy ? MF_GRAYED : 0), ID_UPDATE,
               gPendingTag[0] ? install : gUpdateBusy ? L"Checking for updates..." : L"Check for updates");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -1702,7 +1704,8 @@ static void showTrayMenu(void) {
   if (cmd == ID_CMF_WARN) { gCmfWarn = !gCmfWarn; settingsSetBool("nothingEarphonesLowBatteryWarning", gCmfWarn); }
   if (cmd == ID_TRAY_AUDIO) { gTrayAudio = !gTrayAudio; settingsSetBool("deviceTrayIconsAudioDevice", gTrayAudio); audioTrayUpdate(); }
   if (cmd == ID_TRAY_PAD) { gTrayPad = !gTrayPad; settingsSetBool("deviceTrayIconsGamepad", gTrayPad); padCheck(); }
-  if (cmd == ID_SETTINGS) settingsEdit();
+  if (cmd == ID_EDIT_REMAPS) listEdit(true);
+  if (cmd == ID_EDIT_MODES) listEdit(false);
   if (cmd == ID_UPDATE) { if (gPendingTag[0]) updateInstallPending(); else updateCheck(false); }
   if (cmd == ID_DEBUG) { if (gDebugOn) debugFinish(); else debugStart(); }
   if (cmd == ID_QUIT) quit();
@@ -5380,11 +5383,12 @@ static void settingsWatchStart(void) {
   gSettingsWatch = FindFirstChangeNotificationW(path, FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
 }
 
-// Opens settings.yaml in the app set up for .yaml files, without admin rights: Explorer
-// (which runs as the user) opens it on our behalf. If no app is set up for .yaml, Notepad.
-static void settingsEdit(void) {
+// Opens key-remaps.yaml or g-helper-game-modes.yaml in the app set up for .yaml files,
+// without admin rights: Explorer (which runs as the user) opens it on our behalf. If no app
+// is set up for .yaml, Notepad.
+static void listEdit(bool remaps) {
   wchar_t path[MAX_PATH], args[MAX_PATH + 4], app[MAX_PATH];
-  if (!settingsPath(path)) return;
+  if (!(remaps ? remapsPath(path) : modesPath(path))) return;
   settingsLoad(false);  // make sure it exists
   DWORD size = MAX_PATH;
   bool hasApp = SUCCEEDED(AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_EXECUTABLE, L".yaml", NULL, app, &size));

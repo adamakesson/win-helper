@@ -100,7 +100,7 @@ a plain Delete.
 
 ### Custom key remaps
 
-The remaps are in a file of their own, `%APPDATA%\Win-Helper\key-remaps.yaml`, one line
+The remaps are in a file of their own, `%APPDATA%\Win-Helper\key-remaps.yaml` (tray icon → **Edit key remaps**), one line
 each, `keys you press: keys sent instead`. Changes apply as soon as you save:
 
 ```yaml
@@ -181,8 +181,8 @@ gHelperChangeModesForSteamGames: true
 gHelperRememberModesForSteamGames: true
 ```
 
-The games' modes are in a file of their own, `%APPDATA%\Win-Helper\g-helper-game-modes.yaml`,
-one line per game. Changes apply as soon as you save:
+The games' modes are in a file of their own, `%APPDATA%\Win-Helper\g-helper-game-modes.yaml`
+(tray icon → **Edit game modes**), one line per game. Changes apply as soon as you save:
 
 ```yaml
 "Total War: SHOGUN 2": balanced
@@ -366,11 +366,12 @@ Built for Windows 10/11 with a Precision Touchpad.
 
 ## Settings
 
-Tray icon → **Edit settings file** opens `%APPDATA%\Win-Helper\settings.yaml`. Changes apply as
-soon as you save; a notification confirms them, or says what's wrong with the file.
+The settings are in `%APPDATA%\Win-Helper\settings.yaml`. Every one of them is on or off,
+and every one can be switched from the tray menu, which changes just that value in the
+file. The file can also be edited by hand: changes apply as soon as you save, and a
+notification says if something in it is wrong.
 
-Every on/off setting can also be switched from the tray menu, which changes just that value
-in the file. It has a section for every feature, in the same order as the file, always.
+The tray menu has a section for every feature, in the same order as the file, always.
 Three-finger drag has an **Enabled** item; while it's off, the rest of its section is
 hidden. The explanations above the settings in the file are the same
 as the menu items' tooltips. Hover over an item for a moment to see what it does, and
