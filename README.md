@@ -15,8 +15,8 @@ Small Windows background app with a set of tweaks for a Windows computer:
 
 - **Three-finger drag** on Precision Touchpads: put three fingers down and move to drag
   windows or select text, as if holding the left button.
-- **Keyboard**: the Windows keys act as Ctrl, Alt+click is a right-click, Mac-style
-  keyboard shortcuts, and key remaps of your own (see [Keyboard](#keyboard)).
+- **Keyboard**: the Windows keys act as Ctrl, Alt+left-click is a right-click, and key
+  remaps that send other keys, which you can change (see [Keyboard](#keyboard)).
 - **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
   (see [Keyboard backlight](#keyboard-backlight)).
 - **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on (on the power
@@ -59,14 +59,14 @@ and contains none of its code.
 
 ## Keyboard
 
-Keyboard has four parts: the Windows keys as Ctrl, Alt+click as right-click, keyboard
-shortcuts, and custom key remaps. The first three are switched on and off in the tray menu
-(**Keyboard** section); the custom key remaps are a list in a file of their own.
+Keyboard has three parts: the Windows keys as Ctrl, Alt+left-click as right-click, and key
+remaps. The first two are switched on and off in the tray menu (**Keyboard** section); the
+key remaps are a list in a file of their own.
 
 ### Windows keys as Ctrl
 
 - **Both Windows keys act as Ctrl** (the left one as left Ctrl, the right one as right
-  Ctrl): Win+C copies, Win+W closes a tab, Win+click opens a link in a new tab, and so on.
+  Ctrl): Win+C copies, Win+W closes a tab, Win+left-click opens a link in a new tab, and so on.
 - **Left Alt+W acts as the Windows key**, held for as long as W is: alone it opens Start,
   and with other keys it makes Windows-key shortcuts (Alt+W+E opens File Explorer,
   Alt+W+Shift+S takes a screenshot). Windows only lets a physical Windows key lock the PC,
@@ -74,16 +74,20 @@ shortcuts, and custom key remaps. The first three are switched on and off in the
 - `keyboardWindowsKeysAsCtrl: false` (tray icon → **Windows keys as Ctrl**)
   turns this part off: the Windows keys and Alt+W then work normally.
 
-### Alt+click as right-click
+### Alt+left-click as right-click
 
-Holding **Alt** while clicking gives apps a plain right-click, and a three-finger drag
-started with Alt held is a right-button drag. `keyboardAltClickAsRightClick: false` (tray
-icon → **Alt+click as right-click**) turns this part off. (Ctrl+click, and
-Win+click, which is Ctrl+click, stay as they are.)
+Holding **Alt** while left-clicking gives apps a plain right-click, and a three-finger drag
+started with Alt held is a right-button drag. `keyboardAltLeftClickAsRightClick: false` (tray
+icon → **Alt+left-click as right-click**) turns this part off. (Ctrl+left-click, and
+Win+left-click, which is Ctrl+left-click, stay as they are.)
 
-### Keyboard shortcuts
+### Key remaps
 
-Built-in key combinations that send other keys instead:
+Key combinations that send other keys instead. They're in
+`%APPDATA%\Win-Helper\key-remaps.yaml` (tray icon → **Edit key remaps**), one line each,
+`keys you press: keys sent instead`. Changes apply as soon as you save.
+
+The file starts with these defaults:
 
 | Keys | Result |
 |---|---|
@@ -92,21 +96,15 @@ Built-in key combinations that send other keys instead:
 | Ctrl+Shift+3 | Win+PrintScreen (screenshot, saved to Pictures) |
 | Ctrl+Shift+4 | Win+Shift+S (snip part of the screen) |
 
-`keyboardShortcuts: false` (tray icon → **Keyboard shortcuts**) turns them off. A custom
-key remap for the same keys wins over a shortcut.
-
-"Ctrl" includes the Windows keys (while they act as Ctrl). A remap only fires with exactly
-those modifiers held, the way AutoHotkey hotkeys do: Ctrl+D doesn't fire for Ctrl+Shift+D.
-Modifiers that aren't part of the keys sent are released for that moment, so Ctrl+D sends
-a plain Delete. The same goes for custom key remaps.
-
-### Custom key remaps
-
-Your own key remaps are in a file of their own, `%APPDATA%\Win-Helper\key-remaps.yaml` (tray icon → **Edit key remaps**), one line
-each, `keys you press: keys sent instead`. Changes apply as soon as you save:
+Delete a line to remove that remap, or add your own. Deleting the file brings the defaults
+back. For example:
 
 ```yaml
-Ctrl+H: Win+M
+Ctrl+Q: Alt+F4
+Ctrl+D: Delete
+Ctrl+Backspace: Delete
+Ctrl+Shift+3: Win+PrintScreen
+Ctrl+Shift+4: Win+Shift+S
 Ctrl+I: Ctrl+Shift+C  # opens the Inspector in Chrome
 ```
 
@@ -120,11 +118,12 @@ Ctrl+I: Ctrl+Shift+C  # opens the Inspector in Chrome
 - In the keys you press, `Win` can't be used, and `Ctrl` also means the Windows keys while
   they act as Ctrl (then `Alt+W` is reserved for the Windows key). `Alt` is the plain Alt key: AltGr always keeps
   typing its characters, even when Alt with the same key is remapped.
+- "Ctrl" includes the Windows keys (while they act as Ctrl). A remap only fires with exactly
+  those modifiers held, the way AutoHotkey hotkeys do: Ctrl+D doesn't fire for Ctrl+Shift+D.
+  Modifiers that aren't part of the keys sent are released for that moment, so Ctrl+D sends
+  a plain Delete.
 - An entry with a mistake is skipped, with a notification saying why; the others still
-  work. A new file has none.
-- Up to version 1.96 the keyboard shortcuts were lines in this file (and Ctrl+I: Ctrl+Shift+C
-  was one of them). A newer version takes those lines out by itself, and keeps Ctrl+I as a
-  remap of your own.
+  work. A file with no lines has no remaps.
 
 ## Keyboard backlight
 
@@ -388,8 +387,7 @@ runAsAdministrator: true
 checkForUpdatesOnStart: true
 threeFingerDrag: true
 keyboardWindowsKeysAsCtrl: true
-keyboardAltClickAsRightClick: true
-keyboardShortcuts: true
+keyboardAltLeftClickAsRightClick: true
 keyboardBacklightOffOnFullscreenVideoPlayback: true
 keyboardBacklightOffForGamepadGames: true
 gHelperEnableGpuWhileSteamOpen: true
@@ -412,7 +410,7 @@ version of Win-Helper changes those explanations, it updates them in your file a
 your values (comments you added yourself are replaced too).
 
 The two lists have files of their own next to it: the key remaps in `key-remaps.yaml` (see
-[Custom key remaps](#custom-key-remaps)) and the G-Helper modes for Steam games in
+[Key remaps](#key-remaps)) and the G-Helper modes for Steam games in
 `g-helper-game-modes.yaml` (see [G-Helper](#g-helper)). Up to version 1.94 they were in
 `settings.yaml`; a newer version moves them over by itself.
 
@@ -427,8 +425,7 @@ always be copied back from there.
 | `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
 | `threeFingerDrag` | Three-finger drag on or off. `true` by default |
 | `keyboardWindowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows keys as Ctrl](#windows-keys-as-ctrl). `true` by default |
-| `keyboardAltClickAsRightClick` | Alt+click as a right-click, and a three-finger drag started with Alt as a right-button drag, see [Alt+click as right-click](#altclick-as-right-click). `true` by default |
-| `keyboardShortcuts` | The built-in keyboard shortcuts, see [Keyboard shortcuts](#keyboard-shortcuts). `true` by default |
+| `keyboardAltLeftClickAsRightClick` | Alt+left-click as a right-click, and a three-finger drag started with Alt as a right-button drag, see [Alt+left-click as right-click](#altleft-click-as-right-click). `true` by default |
 | `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
 | `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
 | `gHelperEnableGpuWhileSteamOpen` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |
@@ -450,7 +447,7 @@ Tray icon → **Start debug mode**, reproduce the problem, then press **Esc** (o
 **Finish debug mode**): a `Win-Helper debug log <date>.txt` appears on the desktop. While debug
 mode is on, Esc only finishes it and isn't passed on to apps. It starts with the app's state
 (Windows version, touchpad details, learned speed curve) followed by events: drags,
-filtered touchpad artefacts, cursor lag, learning, key remaps and clicks, and
+filtered touchpad artefacts, cursor lag, learning, key remaps and left-clicks, and
 Steam windows, games, gamepads, G-Helper mode switches and the keyboard backlight.
 It never records what you type. Logging costs nothing while off.
 
