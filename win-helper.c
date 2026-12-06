@@ -1493,7 +1493,7 @@ static const char *tipText(UINT id) {
     case ID_TRAY_AUDIO: return "A tray icon with the battery and controls of connected Nothing/CMF earphones.";
     case ID_TRAY_PAD: return "A tray icon with the battery of a connected wireless Xbox controller.";
     case ID_CMF_GAMELAG: return "Low lag mode while a Steam game is running, so sound keeps up better with the picture. Off again when it ends.";
-    case ID_SETTINGS: return "Open settings.yaml, which also has the key remaps and the modes for Steam games. Changes apply when you save.";
+    case ID_SETTINGS: return "Open settings.yaml. Changes apply when you save.";
     case ID_UPDATE: return "Check GitHub for a newer version of Win-Helper, or install the one that was found.";
     case ID_DEBUG: return "Log what Win-Helper does. When you finish (or press Esc), the log is saved to your desktop.";
     case ID_QUIT: return "Close Win-Helper until you start it again.";
@@ -4358,15 +4358,14 @@ static void debugFinish(void) {
 #define FOUND_STEAM_LEARN 268435456
 #define FOUND_ALT_CLICK 536870912
 #define FOUND_ALL     (FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
-                       FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES |  FOUND_TBCOLORS | \
-                       FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
+                       FOUND_STARTUP | FOUND_ADMIN | FOUND_UPDATES |  FOUND_TBCOLORS | \
+                       FOUND_STEAM | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
                        FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO | FOUND_TRAY_AUDIO | FOUND_TRAY_PAD)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
   bool runAtStartup, runAsAdmin, checkUpdates;
-  Remap remaps[MAX_REMAPS];
-  int remapCount;
+  char remapLines[16384];  // keyboardRemaps' lines from settings.yaml (up to 1.94), for key-remaps.yaml
   char tbApps[MAX_TB_APPS][64];
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
@@ -4376,7 +4375,6 @@ typedef struct {
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
   int gameModeCount;
-  char skipped[400];  // key remaps that couldn't be used, and why
   int found;          // which settings the file had: FOUND_* bits
 } Settings;
 
@@ -4519,11 +4517,7 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
 
     if ((indented || listEntry) && inGameModes) {
       int mode = modeFromName(value);
-      if (mode < 0) {
-        snprintf(err, errLen, "the mode for %s must be silent, balanced, turbo, custom1 or custom2 (line %d)", key, lineNo);
-        return false;
-      }
-      if (st->gameModeCount >= MAX_GAME_MODES) { snprintf(err, errLen, "gHelperSteamGameModes can have at most %d games (line %d)", MAX_GAME_MODES, lineNo); return false; }
+      if (mode < 0 || st->gameModeCount >= MAX_GAME_MODES) continue;  // (moving it to its own file)
       snprintf(st->gameNames[st->gameModeCount], 128, "%s", key);
       st->gameModes[st->gameModeCount++] = mode;
       continue;
@@ -4532,14 +4526,10 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       if (!tbAddEntry(st, key, value, lineNo, err, errLen)) return false;
       continue;
     }
-    if (indented) {  // an entry under keyboardRemaps
+    if (indented) {  // an entry under keyboardRemaps: moved to key-remaps.yaml as written
       if (!inRemaps) { snprintf(err, errLen, "line %d is indented, but isn't under keyboardRemaps", lineNo); return false; }
-      char why[160];
-      if (!*value) snprintf(why, sizeof why, "\"%s\": no keys to send", key);
-      if (!*value || !addRemap(st->remaps, &st->remapCount, key, value, why, sizeof why)) {
-        size_t used = strlen(st->skipped);
-        snprintf(st->skipped + used, sizeof st->skipped - used, "%s%s (line %d)", used ? "; " : "", why, lineNo);
-      }
+      size_t used = strlen(st->remapLines);
+      snprintf(st->remapLines + used, sizeof st->remapLines - used, "%s: %s\n", rawKey, rawValue);
       continue;
     }
 
@@ -4579,15 +4569,10 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       if (!yamlBool(value, &st->steamModes)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_STEAM;
     } else if (!strcmp(key, "gHelperSteamGameModes") || !strcmp(key, "steamGameModes")) {
-      if (key[0] == 's') st->found |= FOUND_OBSOLETE;
-      if (*value && strcmp(rawValue, "{}") != 0) {
-        snprintf(err, errLen, "%s (line %d) should be followed by indented lines like  \"Total War: SHOGUN 2\": balanced", key, lineNo);
-        return false;
-      }
-      st->found |= FOUND_GAMEMODES;
+      st->found |= FOUND_GAMEMODES | FOUND_OBSOLETE;  // up to 1.94: moved to g-helper-game-modes.yaml
       inGameModes = !*value;
     } else if (!strcmp(key, "balancedModeGames")) {  // 1.33: converted to gHelperSteamGameModes
-      st->found |= FOUND_OBSOLETE;
+      st->found |= FOUND_GAMEMODES | FOUND_OBSOLETE;
       inBalanced = !*value;
     } else if (!strcmp(key, "deviceTrayIconsAudioDevice") || !strcmp(key, "deviceTrayIconsGamepad")) {
       bool audio = key[15] == 'A';
@@ -4657,11 +4642,7 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       inColors = !*value;
     } else if (!strcmp(key, "keyboardRemaps") || !strcmp(key, "keyRemaps")) {
       if (key[1] == 'e') st->found |= FOUND_OBSOLETE;  // its name up to 1.89
-      if (*value && strcmp(rawValue, "{}") != 0) {
-        snprintf(err, errLen, "%s (line %d) should be followed by indented lines like  Ctrl+D: Delete", key, lineNo);
-        return false;
-      }
-      st->found |= FOUND_REMAPS;
+      st->found |= FOUND_REMAPS | FOUND_OBSOLETE;  // up to 1.94: moved to key-remaps.yaml
       inRemaps = !*value;
     } else if (!strcmp(key, "checkForUpdatesOnStart")) {
       if (!yamlBool(value, &st->checkUpdates)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
@@ -4774,16 +4755,18 @@ static char kHelpSteam[640];
 static char kHelpVideo[640];
 static char kHelpGamepad[640];
 static char kHelpSteamLearn[640];
-static const char kHelpGameModes[] =
-  "# G-Helper performance modes for specific Steam games. Win-Helper fills this in by itself\n"
-  "# (see gHelperRememberModesForSteamGames), and you can edit it. One indented line per game:\n"
+static const char kHelpGameModes[] =  // g-helper-game-modes.yaml
+  "# Win-Helper: G-Helper performance modes for specific Steam games (while\n"
+  "# gHelperChangeModesForSteamGames is true in settings.yaml). Win-Helper fills this in by\n"
+  "# itself (see gHelperRememberModesForSteamGames), and you can edit it. Changes apply as soon\n"
+  "# as you save. One line per game:\n"
   "#   the game   its name in Steam (in quotes if it contains a :), or its Steam app ID.\n"
   "#              The debug log shows both when a game starts.\n"
   "#   the mode   silent, balanced, turbo, custom1 or custom2 (G-Helper's custom modes 3 and 4).\n"
   "# Like:\n"
-  "#   gHelperSteamGameModes:\n"
-  "#     \"Total War: SHOGUN 2\": balanced\n"
-  "# Games not listed get turbo. {} means none. Delete a line to make that game use turbo again.\n";
+  "#   \"Total War: SHOGUN 2\": balanced\n"
+  "# Games not listed get turbo. Delete a line to make that game use turbo again.\n"
+  "\n";
 static char kHelpPlexIcon[640];
 static char kHelpCmfLag[640];
 static char kHelpCmfWarn[640];
@@ -4791,31 +4774,31 @@ static char kHelpPlexColor[640];
 static char kHelpPlexAudio[640];
 static char kHelpPlexScan[640];
 static const char kHelpBtdMode[] =
-  "# Without the dongle, this does nothing. Its mode can be switched any time from the tray\n"
-  "# menu (Sennheiser BTD 700 > Mode).\n"
+  "# Without the dongle, this does nothing.\n"
   "\n";
 static char kHelpBtdGames[640];
 static char kHelpAltClick[640];
 static char kHelpWinCtrl[640];
 static char kHelpTrayAudio[640];
 static char kHelpTrayPad[640];
-static const char kHelpRemaps[] =
-  "# Key remaps: key combinations that send other keys. One indented line per remap:\n"
+static const char kHelpRemaps[] =  // key-remaps.yaml
+  "# Win-Helper key remaps: key combinations that send other keys. Changes apply as soon as\n"
+  "# you save. One line per remap:\n"
   "#   the keys you press   modifiers joined with +, then one key, like Ctrl+Shift+7.\n"
   "#   the keys sent        the same way, like Delete or Win+Shift+S.\n"
   "# Like:\n"
-  "#   keyboardRemaps:\n"
-  "#     Ctrl+D: Delete\n"
+  "#   Ctrl+D: Delete\n"
   "# Writing keys:\n"
   "#   modifiers   Ctrl, Alt, Shift, Win. In the keys you press, Win can't be used, and Ctrl\n"
-  "#               also means the Windows keys while keyboardWindowsKeysAsCtrl is on. Alt\n"
-  "#               is the plain Alt key: AltGr always keeps typing its characters.\n"
+  "#               also means the Windows keys while they act as Ctrl. Alt is the plain\n"
+  "#               Alt key: AltGr always keeps typing its characters.\n"
   "#   keys        A-Z, 0-9, F1-F24, Delete, Backspace, Enter, Tab, Esc, Space, Left, Right,\n"
   "#               Up, Down, Home, End, PageUp, PageDown, Insert, PrintScreen, or a character\n"
   "#               that has its own key on your keyboard layout, like < or ´ (+ is written\n"
   "#               Ctrl++). Keys containing # or : need quotes: \"Ctrl+#\": Delete\n"
   "# A remap only happens with exactly those modifiers held: Ctrl+D isn't Ctrl+Shift+D.\n"
-  "# {} turns them all off; delete keyboardRemaps to get the default remaps back.\n";
+  "# With no lines, there are no remaps. Delete this file to get the default remaps back.\n"
+  "\n";
 
 static void helpInit(void) {
   helpFromTip(kHelpStartup, ID_STARTUP);
@@ -4853,9 +4836,17 @@ static void yamlPut(FILE *f, const char *text) {
   fputc('"', f);
 }
 
+static FILETIME gRemapsTime, gModesTime;  // key-remaps.yaml and g-helper-game-modes.yaml as last read
+static bool remapsPath(wchar_t *path) { return dataFile(path, L"key-remaps.yaml"); }
+static bool modesPath(wchar_t *path) { return dataFile(path, L"g-helper-game-modes.yaml"); }
+
 static void markOwnWrite(const wchar_t *path) {
   WIN32_FILE_ATTRIBUTE_DATA a;  // our own write: not a change to react to
-  if (GetFileAttributesExW(path, GetFileExInfoStandard, &a)) gSettingsTime = a.ftLastWriteTime;
+  if (!GetFileAttributesExW(path, GetFileExInfoStandard, &a)) return;
+  wchar_t other[MAX_PATH];
+  if (remapsPath(other) && !_wcsicmp(path, other)) gRemapsTime = a.ftLastWriteTime;
+  else if (modesPath(other) && !_wcsicmp(path, other)) gModesTime = a.ftLastWriteTime;
+  else gSettingsTime = a.ftLastWriteTime;
 }
 
 // Settings were read from settings.yaml (or set to the defaults for a new one) in this
@@ -4926,30 +4917,13 @@ static void settingsWrite(void) {
           kSecGeneral, kHelpStartup, gRunAtStartup ? "true" : "false", kHelpAdmin, gRunAsAdmin ? "true" : "false",
           kHelpUpdates, gCheckUpdates ? "true" : "false");
   fprintf(f, "%s%sthreeFingerDrag: %s\n\n", kSecDrag, kHelpDrag, gThreeFingerDrag ? "true" : "false");
-  fprintf(f, "%s%skeyboardWindowsKeysAsCtrl: %s\n\n%skeyboardAltClickAsRightClick: %s\n\n%s",
-          kSecRemaps, kHelpWinCtrl, gWinAsCtrl ? "true" : "false", kHelpAltClick,
-          gAltClick ? "true" : "false", kHelpRemaps);
-  AcquireSRWLockShared(&gRemapLock);
-  fputs(gRemapCount ? "keyboardRemaps:\n" : "keyboardRemaps: {}\n", f);
-  for (int i = 0; i < gRemapCount; i++) {
-    fputs("  ", f);
-    yamlPut(f, gRemaps[i].fromText);
-    fputs(": ", f);
-    yamlPut(f, gRemaps[i].toText);
-    fputc('\n', f);
-  }
-  ReleaseSRWLockShared(&gRemapLock);
-  fprintf(f, "\n%s%skeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%skeyboardBacklightOffForGamepadGames: %s\n\n",
+  fprintf(f, "%s%skeyboardWindowsKeysAsCtrl: %s\n\n%skeyboardAltClickAsRightClick: %s\n\n",
+          kSecRemaps, kHelpWinCtrl, gWinAsCtrl ? "true" : "false", kHelpAltClick, gAltClick ? "true" : "false");
+  fprintf(f, "%s%skeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%skeyboardBacklightOffForGamepadGames: %s\n\n",
           kSecBacklight, kHelpVideo, gVideoBacklight ? "true" : "false", kHelpGamepad, gGamepadBacklight ? "true" : "false");
-  fprintf(f, "%s%sgHelperEnableGpuWhileSteamOpen: %s\n\n%sgHelperChangeModesForSteamGames: %s\n\n%sgHelperRememberModesForSteamGames: %s\n\n%s",
+  fprintf(f, "%s%sgHelperEnableGpuWhileSteamOpen: %s\n\n%sgHelperChangeModesForSteamGames: %s\n\n%sgHelperRememberModesForSteamGames: %s\n",
           kSecSteam, kHelpSteamGpu, gSteamGpu ? "true" : "false", kHelpSteam, gSteamModes ? "true" : "false", kHelpSteamLearn,
-          gSteamLearn ? "true" : "false", kHelpGameModes);
-  fputs(gGameModeCount ? "gHelperSteamGameModes:\n" : "gHelperSteamGameModes: {}\n", f);
-  for (int i = 0; i < gGameModeCount; i++) {
-    fputs("  ", f);
-    yamlPut(f, gGameNames[i]);
-    fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
-  }
+          gSteamLearn ? "true" : "false");
   fprintf(f, "\n%s%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n\n%splexDarkBarColor: %s\n\n%splexAppIcon: %s\n",
           kSecPlex, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false", kHelpPlexColor,
           plexDarkBar() ? "true" : "false", kHelpPlexIcon, gPlexIcon ? "true" : "false");
@@ -4996,91 +4970,52 @@ static void settingsSetValue(const char *name, const char *value) {
 
 static void settingsSetBool(const char *name, bool value) { settingsSetValue(name, value ? "true" : "false"); }
 
-// Sets one game's line under gHelperSteamGameModes, leaving the rest of the file as it is.
+static void modesWrite(void);
+static size_t readSmallFile(const wchar_t *path, char *text, size_t size);
+
+// Sets one game's line in g-helper-game-modes.yaml, leaving the rest of the file as it is.
 static void settingsSetGameMode(const char *game, int mode) {
-  wchar_t path[MAX_PATH];
-  if (!settingsPath(path)) return;
-  static char text[65536], entry[256], key[160];
-  FILE *f = _wfopen(path, L"rb");
-  size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
-  if (f) fclose(f);
-  text[n] = 0;
-  if (n == 0) return;  // couldn't read it: don't replace it
-  wchar_t tmp[MAX_PATH];
-  // The entry as written: "  Game: mode" (quoted when needed, like yamlPut).
-  bool quote = strpbrk(game, ":#'\"[]{},&*!|>%@`") || game[0] == '-' || game[0] == ' ' || !game[0];
-  if (quote) {
-    size_t o = 0;
-    key[o++] = '"';
-    for (const char *c = game; *c && o < sizeof key - 3; c++) {
-      if (*c == '"' || *c == '\\') key[o++] = '\\';
-      key[o++] = *c;
+  wchar_t path[MAX_PATH], tmp[MAX_PATH];
+  if (!modesPath(path)) return;
+  static char text[65536], line[512], name[160];
+  size_t n = readSmallFile(path, text, sizeof text);
+  if (n == 0) { modesWrite(); return; }  // not there (or empty): the whole list
+  char *start = NULL, *end = NULL;  // the game's line, if it's there
+  for (char *l = text; *l;) {
+    char *next = strchr(l, '\n');
+    next = next ? next + 1 : l + strlen(l);
+    snprintf(line, sizeof line, "%.*s", (int)(next - l), l);
+    line[strcspn(line, "\r\n")] = 0;
+    yamlStripComment(line);
+    char *content = yamlTrim(line), *k, *v;
+    if (content[0] == '-') content = yamlTrim(content + 1);
+    if (yamlSplit(content, &k, &v) && yamlScalar(k, name, sizeof name) && !_stricmp(name, game)) {
+      start = l;
+      end = next;
+      break;
     }
-    key[o++] = '"';
-    key[o] = 0;
-  } else {
-    snprintf(key, sizeof key, "%s", game);
+    l = next;
   }
-  snprintf(entry, sizeof entry, "  %s: %s", key, kModeNames[mode]);
-  char *section = NULL;
-  for (char *l = text; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL)
-    if (!strncmp(l, "gHelperSteamGameModes:", 22)) { section = l; break; }
-  if (!section) { settingsWrite(); return; }
-  char *start = NULL, *end = NULL;  // the part of the file to replace
-  char *after = strchr(section, '\n');
-  after = after ? after + 1 : section + strlen(section);
-  char *v = section + 22;
-  while (*v == ' ' || *v == '\t') v++;
-  bool newline = false;
-  if (*v == '{') {  // gHelperSteamGameModes: {}  ->  gHelperSteamGameModes:\n  Game: mode
-    start = section + 22;
-    end = after;
-    newline = true;
-  } else {
-    char *last = after;  // after the last entry
-    for (char *l = after; l && *l == ' ';) {
-      char *next = strchr(l, '\n');
-      next = next ? next + 1 : l + strlen(l);
-      char line[512], *k, *val, name[160];
-      snprintf(line, sizeof line, "%.*s", (int)(next - l), l);
-      line[strcspn(line, "\r\n")] = 0;
-      char *content = yamlTrim(line);
-      if (content[0] == '-') content = yamlTrim(content + 1);
-      if (content[0] != '#' && yamlSplit(content, &k, &val) && yamlScalar(k, name, sizeof name) && !_stricmp(name, game)) {
-        start = l;  // this game's line
-        end = next;
-        break;
-      }
-      last = next;
-      l = next;
-    }
-    if (!start) start = end = last;
-  }
-  f = settingsOpenWrite(path, tmp);
+  FILE *f = settingsOpenWrite(path, tmp);
   if (!f) return;
-  fwrite(text, 1, (size_t)(start - text), f);
-  fprintf(f, "%s%s\n", newline ? "\n" : "", entry);
-  fputs(end, f);
+  if (start) fwrite(text, 1, (size_t)(start - text), f);
+  else fputs(text, f);
+  if (!start && n && text[n - 1] != '\n') fputc('\n', f);
+  yamlPut(f, game);
+  fprintf(f, ": %s\n", kModeNames[mode]);
+  if (start) fputs(end, f);
   settingsCloseWrite(f, path, tmp);
 }
-
-
 
 // Applies parsed settings. userEdit: the user saved the file, so confirm the changes.
 static void settingsApply(Settings *st, bool userEdit) {
   // Defaults for what the file leaves out.
-  if (!(st->found & FOUND_REMAPS)) defaultRemaps(st->remaps, &st->remapCount);
   bool startupChanged = st->runAtStartup != gRunAtStartup || st->runAsAdmin != gRunAsAdmin;
-  AcquireSRWLockShared(&gRemapLock);
-  bool remapsChanged = st->remapCount != gRemapCount ||
-                       memcmp(st->remaps, gRemaps, sizeof(Remap) * st->remapCount) != 0;
-  ReleaseSRWLockShared(&gRemapLock);
   gRunAtStartup = st->runAtStartup;
   gRunAsAdmin = st->runAsAdmin;
   gCheckUpdates = st->checkUpdates;
   gWinAsCtrl = st->winAsCtrl;
   gAltClick = st->altClick;
-  setRemaps(st->remaps, st->remapCount);
   bool tbChanged = st->tbAppCount != gTbAppCount;
   for (int i = 0; i < st->tbAppCount; i++) {
     wchar_t name[64];
@@ -5109,11 +5044,6 @@ static void settingsApply(Settings *st, bool userEdit) {
   bool steamChanged = st->steamModes != gSteamModes || st->steamGpu != gSteamGpu;
   gSteamGpu = st->steamGpu;
   gSteamLearn = st->steamLearn;
-  for (int i = 0; i < st->gameModeCount; i++) {
-    memcpy(gGameNames[i], st->gameNames[i], 128);
-    gGameModes[i] = st->gameModes[i];
-  }
-  gGameModeCount = st->gameModeCount;
   gSteamModes = st->steamModes;
   if (steamChanged) steamUpdate();
   bool videoChanged = st->videoBacklight != gVideoBacklight;
@@ -5136,22 +5066,14 @@ static void settingsApply(Settings *st, bool userEdit) {
   gBtdGaming = st->btdGaming;
   if (btdChanged && gBtdPresent) btdApply(false);
   LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
-      "%d title bar colors, %d key remaps, keyboardWindowsKeysAsCtrl %d\n",
-      gRunAtStartup, gRunAsAdmin, gCheckUpdates, gTbAppCount, gRemapCount, gWinAsCtrl);
-  if (st->skipped[0]) LOG("settings: skipped %s\n", st->skipped);
+      "%d title bar colors, keyboardWindowsKeysAsCtrl %d\n",
+      gRunAtStartup, gRunAsAdmin, gCheckUpdates, gTbAppCount, gWinAsCtrl);
   // From an older version: add missing settings (and the explanation), drop removed ones.
   // Settings added since: insert just those, keeping the user's file (and comments) as is.
   int missing = FOUND_ALL & ~st->found;
   if (missing || (st->found & FOUND_OBSOLETE)) settingsWrite();  // values kept, missing ones at their default
 
-  if (st->skipped[0]) {
-    _snwprintf(gSettingsError, 256, L"Skipped %hs. The other settings are applied.", st->skipped);
-    if (gWnd) { trayNotify(L"Some key remaps were skipped", gSettingsError); gSettingsError[0] = 0; }
-  } else if (userEdit && (remapsChanged || tbChanged)) {
-    wchar_t msg[200];
-    _snwprintf(msg, 200, L"%d key remaps active. Plex dark title bar %ls.", gRemapCount, gTbAppCount ? L"on" : L"off");
-    trayNotify(L"Win-Helper settings applied", msg);
-  }
+  if (userEdit && tbChanged) trayNotify(L"Win-Helper settings applied", gTbAppCount ? L"Plex dark title bar on." : L"Plex dark title bar off.");
   if (userEdit && startupChanged && gWnd) applyStartup();
 }
 
@@ -5169,8 +5091,8 @@ static void settingsDefaults(Settings *st) {
 static bool settingsDocsCurrent(const char *text) {
   static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpPlexColor,
                                        kHelpPlexAudio, kHelpPlexScan,
-                                       kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
-                                       kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kHelpRemaps, kSecGeneral, kSecDrag,
+                                       kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpVideo, kHelpGamepad, kHelpBtdMode,
+                                       kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecSteam, kSecBacklight, kSecBtd,
                                        kSecCmf, kHelpCmfLag, kHelpCmfWarn, kSecTray, kHelpTrayAudio, kHelpTrayPad };
   static char plain[65536];  // without the \r an editor may have added
@@ -5192,9 +5114,222 @@ static size_t readSmallFile(const wchar_t *path, char *text, size_t size) {
   return n;
 }
 
-// Loads settings.yaml if it changed since last time. Creates it on first run. userEdit:
-// the user saved it.
+// ---- the two lists, in files of their own: key-remaps.yaml and g-helper-game-modes.yaml.
+// One "key: value" line each (quoted as in settings.yaml), # for comments. Created on first
+// run (or from settings.yaml's lists, up to 1.94); read when they change.
+
+// Writes a whole list file: its explanation, then the lines.
+static void listWrite(const wchar_t *path, const char *help, const char *lines) {
+  wchar_t tmp[MAX_PATH];
+  FILE *f = settingsOpenWrite(path, tmp);
+  if (!f) return;
+  fputs(help, f);
+  fputs(lines, f);
+  settingsCloseWrite(f, path, tmp);
+}
+
+static void modesWrite(void) {
+  wchar_t path[MAX_PATH], tmp[MAX_PATH];
+  if (!modesPath(path)) return;
+  FILE *f = settingsOpenWrite(path, tmp);
+  if (!f) return;
+  fputs(kHelpGameModes, f);
+  for (int i = 0; i < gGameModeCount; i++) {
+    yamlPut(f, gGameNames[i]);
+    fprintf(f, ": %s\n", kModeNames[gGameModes[i]]);
+  }
+  settingsCloseWrite(f, path, tmp);
+}
+
+// Calls entry(key, value) for each "key: value" line. false (and err) for a line it can't read.
+typedef bool (*ListEntryFn)(const char *key, const char *value, int lineNo, char *err, size_t errLen, void *ctx);
+static bool parseList(const char *text, ListEntryFn entry, void *ctx, char *err, size_t errLen) {
+  static char buf[65536];
+  snprintf(buf, sizeof buf, "%s", text);
+  int lineNo = 0;
+  for (char *line = buf, *next; line; line = next) {
+    next = strchr(line, '\n');
+    if (next) *next++ = 0;
+    lineNo++;
+    if (lineNo == 1 && (unsigned char)line[0] == 0xEF && (unsigned char)line[1] == 0xBB && (unsigned char)line[2] == 0xBF) line += 3;
+    yamlStripComment(line);
+    char *content = yamlTrim(line);
+    if (!*content) continue;
+    if (content[0] == '-' && (content[1] == ' ' || content[1] == 0)) content = yamlTrim(content + 1);  // also  - key: value
+    char *rawKey, *rawValue, key[160], value[MAX_PATH];
+    if (!yamlSplit(content, &rawKey, &rawValue)) {
+      bool openQuote = (content[0] == '"' || content[0] == '\'') && !strchr(content + 1, content[0]);
+      snprintf(err, errLen, openQuote ? "a quote isn't closed on line %d" : "line %d should look like keys: keys", lineNo);
+      return false;
+    }
+    if (!yamlScalar(rawKey, key, sizeof key) || !yamlScalar(rawValue, value, sizeof value)) {
+      snprintf(err, errLen, "a quote isn't closed on line %d", lineNo);
+      return false;
+    }
+    if (!entry(key, value, lineNo, err, errLen, ctx)) return false;
+  }
+  return true;
+}
+
+typedef struct {
+  Remap list[MAX_REMAPS];
+  int count;
+  char skipped[400];  // remaps that couldn't be used, and why
+} RemapList;
+
+static bool remapEntry(const char *key, const char *value, int lineNo, char *err, size_t errLen, void *ctx) {
+  (void)err; (void)errLen;
+  RemapList *r = ctx;
+  char why[160];
+  if (!*value) snprintf(why, sizeof why, "\"%s\": no keys to send", key);
+  if (!*value || !addRemap(r->list, &r->count, key, value, why, sizeof why)) {  // skipped; the others still apply
+    size_t used = strlen(r->skipped);
+    snprintf(r->skipped + used, sizeof r->skipped - used, "%s%s (line %d)", used ? "; " : "", why, lineNo);
+  }
+  return true;
+}
+
+typedef struct {
+  char names[MAX_GAME_MODES][128];
+  int modes[MAX_GAME_MODES];
+  int count;
+} ModeList;
+
+static bool modeEntry(const char *key, const char *value, int lineNo, char *err, size_t errLen, void *ctx) {
+  ModeList *m = ctx;
+  int mode = modeFromName(value);
+  if (mode < 0) {
+    snprintf(err, errLen, "the mode for %s must be silent, balanced, turbo, custom1 or custom2 (line %d)", key, lineNo);
+    return false;
+  }
+  if (m->count >= MAX_GAME_MODES) { snprintf(err, errLen, "there can be at most %d games (line %d)", MAX_GAME_MODES, lineNo); return false; }
+  snprintf(m->names[m->count], 128, "%s", key);
+  m->modes[m->count++] = mode;
+  return true;
+}
+
+// Reads a list file if it changed since *time. 1: read into text; 0: unchanged or can't be
+// read right now; -1: not there.
+static int listRead(const wchar_t *path, FILETIME *time, char *text, size_t size) {
+  WIN32_FILE_ATTRIBUTE_DATA a;
+  if (!GetFileAttributesExW(path, GetFileExInfoStandard, &a)) return GetLastError() == ERROR_FILE_NOT_FOUND ? -1 : 0;
+  if (CompareFileTime(&a.ftLastWriteTime, time) == 0) return 0;  // unchanged
+  *time = a.ftLastWriteTime;
+  size_t n = readSmallFile(path, text, size);
+  if (n < a.nFileSizeLow) {  // being written, or locked: try again in a moment
+    time->dwLowDateTime = time->dwHighDateTime = 0;
+    if (gWnd) SetTimer(gWnd, TIMER_SETTINGS, 1000, NULL);
+    return 0;
+  }
+  return 1;
+}
+
+static void remapsLoad(bool userEdit) {
+  static RemapList r;  // big: not on the stack
+  static char text[65536];
+  wchar_t path[MAX_PATH];
+  if (!remapsPath(path)) return;
+  memset(&r, 0, sizeof r);
+  int got = listRead(path, &gRemapsTime, text, sizeof text);
+  if (got == 0) return;
+  if (got < 0) {  // first run (or deleted): the default remaps
+    char lines[2048] = "";
+    for (size_t i = 0; i < sizeof kDefaultRemaps / sizeof *kDefaultRemaps; i++) {
+      size_t used = strlen(lines);
+      snprintf(lines + used, sizeof lines - used, "%s: %s\n", kDefaultRemaps[i][0], kDefaultRemaps[i][1]);
+    }
+    listWrite(path, kHelpRemaps, lines);
+    defaultRemaps(r.list, &r.count);
+    setRemaps(r.list, r.count);
+    LOG("key remaps: created key-remaps.yaml with the defaults\n");
+    return;
+  }
+  char err[200];
+  if (!parseList(text, remapEntry, &r, err, sizeof err)) {
+    LOG("key-remaps.yaml not applied: %s\n", err);
+    _snwprintf(gSettingsError, 256, L"key-remaps.yaml has a mistake: %hs. Keeping the previous key remaps.", err);
+    if (gWnd) { trayNotify(L"Key remaps not applied", gSettingsError); gSettingsError[0] = 0; }
+    return;
+  }
+  setRemaps(r.list, r.count);
+  LOG("key remaps: %d\n", r.count);
+  if (r.skipped[0]) {
+    LOG("key remaps: skipped %s\n", r.skipped);
+    _snwprintf(gSettingsError, 256, L"Skipped %hs. The other key remaps are applied.", r.skipped);
+    if (gWnd) { trayNotify(L"Some key remaps were skipped", gSettingsError); gSettingsError[0] = 0; }
+  } else if (userEdit) {
+    wchar_t msg[64];
+    _snwprintf(msg, 64, L"%d key remaps active.", r.count);
+    trayNotify(L"Key remaps applied", msg);
+  }
+}
+
+static void modesLoad(bool userEdit) {
+  static ModeList m;
+  static char text[65536];
+  wchar_t path[MAX_PATH];
+  if (!modesPath(path)) return;
+  memset(&m, 0, sizeof m);
+  int got = listRead(path, &gModesTime, text, sizeof text);
+  if (got == 0) return;
+  if (got < 0) {  // first run (or deleted): none
+    gGameModeCount = 0;
+    modesWrite();
+    return;
+  }
+  char err[200];
+  if (!parseList(text, modeEntry, &m, err, sizeof err)) {
+    LOG("g-helper-game-modes.yaml not applied: %s\n", err);
+    _snwprintf(gSettingsError, 256, L"g-helper-game-modes.yaml has a mistake: %hs. Keeping the previous modes.", err);
+    if (gWnd) { trayNotify(L"G-Helper game modes not applied", gSettingsError); gSettingsError[0] = 0; }
+    return;
+  }
+  for (int i = 0; i < m.count; i++) {
+    memcpy(gGameNames[i], m.names[i], 128);
+    gGameModes[i] = m.modes[i];
+  }
+  gGameModeCount = m.count;
+  LOG("G-Helper game modes: %d\n", m.count);
+  if (userEdit) {
+    wchar_t msg[64];
+    _snwprintf(msg, 64, L"%d games with their own mode.", m.count);
+    trayNotify(L"G-Helper game modes applied", msg);
+  }
+}
+
+// Up to 1.94 the lists were in settings.yaml: they get their own files (unless those are
+// already there), and settings.yaml is rewritten without them.
+static void listsMigrate(const Settings *st) {
+  wchar_t path[MAX_PATH];
+  if ((st->found & FOUND_REMAPS) && remapsPath(path) && GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
+    listWrite(path, kHelpRemaps, st->remapLines);
+    gRemapsTime.dwLowDateTime = gRemapsTime.dwHighDateTime = 0;  // to be read (and applied) next
+    LOG("key remaps: moved from settings.yaml to key-remaps.yaml\n");
+  }
+  if ((st->found & FOUND_GAMEMODES) && modesPath(path) && GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
+    for (int i = 0; i < st->gameModeCount; i++) {
+      memcpy(gGameNames[i], st->gameNames[i], 128);
+      gGameModes[i] = st->gameModes[i];
+    }
+    gGameModeCount = st->gameModeCount;
+    modesWrite();
+    gModesTime.dwLowDateTime = gModesTime.dwHighDateTime = 0;
+    LOG("G-Helper game modes: moved from settings.yaml to g-helper-game-modes.yaml\n");
+  }
+}
+
+static void settingsFileLoad(bool userEdit);
+
+// Loads settings.yaml and the two list files, the ones that changed since last time.
+// Creates them on first run. userEdit: the user saved one.
 static void settingsLoad(bool userEdit) {
+  settingsFileLoad(userEdit);
+  if (!gSettingsLoaded) return;  // the lists may still be in settings.yaml
+  remapsLoad(userEdit);
+  modesLoad(userEdit);
+}
+
+static void settingsFileLoad(bool userEdit) {
   static Settings st;  // big (the remap list): not on the stack
   static char text[65536];
   wchar_t path[MAX_PATH];
@@ -5228,6 +5363,7 @@ static void settingsLoad(bool userEdit) {
     return;
   }
   gSettingsLoaded = true;
+  listsMigrate(&st);
   if (!settingsDocsCurrent(text)) {  // explanations from an older version: rewritten, values kept
     LOG("settings: updating the explanations in settings.yaml\n");
     st.found |= FOUND_OBSOLETE;

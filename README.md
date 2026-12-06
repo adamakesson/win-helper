@@ -100,13 +100,12 @@ a plain Delete.
 
 ### Custom key remaps
 
-The remaps are the `keyboardRemaps` part of the [settings file](#settings), one indented line
-each, `keys you press: keys sent instead`:
+The remaps are in a file of their own, `%APPDATA%\Win-Helper\key-remaps.yaml`, one line
+each, `keys you press: keys sent instead`. Changes apply as soon as you save:
 
 ```yaml
-keyboardRemaps:
-  Ctrl+D: Delete
-  Ctrl+H: Win+M
+Ctrl+D: Delete
+Ctrl+H: Win+M
 ```
 
 - Keys are written as modifiers joined with `+`, then one key: `Ctrl+Shift+7`.
@@ -120,7 +119,7 @@ keyboardRemaps:
   they act as Ctrl (then `Alt+W` is reserved for the Windows key). `Alt` is the plain Alt key: AltGr always keeps
   typing its characters, even when Alt with the same key is remapped.
 - An entry with a mistake is skipped, with a notification saying why; the others still
-  work. `keyboardRemaps: {}` turns them all off.
+  work. A file with no lines turns them all off; deleting the file brings the defaults back.
 
 ## Keyboard backlight
 
@@ -169,26 +168,30 @@ G-Helper's modes:
   can't keep up with the GPU, on ASUS laptops that report the charger type) the GPU stays
   in Eco. A GPU in Optimized or Ultimate mode is left alone, and so is a GPU you switched
   yourself meanwhile. `gHelperEnableGpuWhileSteamOpen: false` turns this off.
-- **Performance mode:** a running Steam game gets **turbo**, or the mode it has in
-  `gHelperSteamGameModes`. When it ends, the mode you had before comes back.
+- **Performance mode:** a running Steam game gets **turbo**, or its own mode from
+  `g-helper-game-modes.yaml` (below). When it ends, the mode you had before comes back.
 - **Per-game modes are learned:** switch G-Helper to another mode while a game is running,
-  and that mode is remembered for the game (in `gHelperSteamGameModes`) and used from then on.
+  and that mode is remembered for the game (in `g-helper-game-modes.yaml`) and used from then on.
   `gHelperRememberModesForSteamGames: false` (tray: **Remember mode for Steam games**) stops that;
-  the modes already in `gHelperSteamGameModes` are still used.
+  the modes already in the file are still used.
 
 ```yaml
 gHelperEnableGpuWhileSteamOpen: true
 gHelperChangeModesForSteamGames: true
 gHelperRememberModesForSteamGames: true
-gHelperSteamGameModes:
-  "Total War: SHOGUN 2": balanced
 ```
 
-- `gHelperSteamGameModes` can also be edited by hand: the game's name in Steam (in quotes if it
+The games' modes are in a file of their own, `%APPDATA%\Win-Helper\g-helper-game-modes.yaml`,
+one line per game. Changes apply as soon as you save:
+
+```yaml
+"Total War: SHOGUN 2": balanced
+```
+
+- The file can also be edited by hand: the game's name in Steam (in quotes if it
   contains a `:`) or its Steam app ID, then `silent`, `balanced`, `turbo`, `custom1` or
   `custom2`. Delete a line to make that game use turbo again. [Debug mode](#debug-mode) logs
-  each game's name and ID when it starts. (Version 1.33's `balancedModeGames` is converted
-  to `balanced` entries here.)
+  each game's name and ID when it starts.
 - `gHelperChangeModesForSteamGames: false` turns the performance modes for games off. Without G-Helper running, it
   does nothing. When G-Helper starts (or restarts) while Steam is open or a game is running,
   Win-Helper catches up: GPU on, and the game's mode.
@@ -380,15 +383,11 @@ checkForUpdatesOnStart: true
 threeFingerDrag: true
 keyboardWindowsKeysAsCtrl: true
 keyboardAltClickAsRightClick: true
-keyboardRemaps:
-  Ctrl+D: Delete
-  # ... the other key remaps
 keyboardBacklightOffOnFullscreenVideoPlayback: true
 keyboardBacklightOffForGamepadGames: true
 gHelperEnableGpuWhileSteamOpen: true
 gHelperChangeModesForSteamGames: true
 gHelperRememberModesForSteamGames: true
-gHelperSteamGameModes: {}
 plexKeepAudioOpenWhilePaused: true
 plexScanOnFileChanges: true
 plexDarkBarColor: true
@@ -405,6 +404,11 @@ explaining it and its values. When a new
 version of Win-Helper changes those explanations, it updates them in your file and keeps
 your values (comments you added yourself are replaced too).
 
+The two lists have files of their own next to it: the key remaps in `key-remaps.yaml` (see
+[Custom key remaps](#custom-key-remaps)) and the G-Helper modes for Steam games in
+`g-helper-game-modes.yaml` (see [G-Helper](#g-helper)). Up to version 1.94 they were in
+`settings.yaml`; a newer version moves them over by itself.
+
 Before Win-Helper rewrites the whole file, it saves a copy in
 `%APPDATA%\Win-Helper\settings-backups` (the last 10 are kept), so earlier settings can
 always be copied back from there.
@@ -417,13 +421,11 @@ always be copied back from there.
 | `threeFingerDrag` | Three-finger drag on or off. `true` by default |
 | `keyboardWindowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows keys as Ctrl](#windows-keys-as-ctrl). `true` by default |
 | `keyboardAltClickAsRightClick` | Alt+click as a right-click, and a three-finger drag started with Alt as a right-button drag, see [Alt+click as right-click](#altclick-as-right-click). `true` by default |
-| `keyboardRemaps` | Key remaps that send other keys, see [Key remaps](#key-remaps) |
 | `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
 | `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
 | `gHelperEnableGpuWhileSteamOpen` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |
-| `gHelperChangeModesForSteamGames` | While G-Helper is running, Steam games get turbo (or their mode in `gHelperSteamGameModes`), see [G-Helper](#g-helper). `true` by default |
-| `gHelperRememberModesForSteamGames` | Remember a mode you switch to during a Steam game, in `gHelperSteamGameModes`. `true` by default |
-| `gHelperSteamGameModes` | Performance modes for specific Steam games, learned when you switch modes during a game. `{}` (the default) means none: every game gets turbo |
+| `gHelperChangeModesForSteamGames` | While G-Helper is running, Steam games get turbo (or their mode in `g-helper-game-modes.yaml`), see [G-Helper](#g-helper). `true` by default |
+| `gHelperRememberModesForSteamGames` | Remember a mode you switch to during a Steam game, in `g-helper-game-modes.yaml`. `true` by default |
 | `plexKeepAudioOpenWhilePaused` | Keep Plex's audio stream open while paused, so Bluetooth audio stays in sync, see [Bluetooth audio sync](#bluetooth-audio-sync). `true` by default |
 | `plexScanOnFileChanges` | Scan Plex libraries when files change in their folders, see [Library scans](#library-scans). `true` by default |
 | `plexDarkBarColor` | A dark title bar for the Plex app, see [Dark title bar](#dark-title-bar). `true` by default |
