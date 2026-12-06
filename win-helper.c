@@ -172,6 +172,8 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltClickAsRi
 #define ID_STEAM_LEARN 131
 #define ID_ALTCLICK 132
 #define ID_PLEXDARK 133
+#define ID_TRAY_AUDIO 134
+#define ID_TRAY_PAD 135
 #define ID_CMF_FIRST 150
 #define ID_CMF_ANC 150   // noise cancellation
 #define ID_CMF_LAG 155
@@ -1433,6 +1435,10 @@ static bool gSteamModes, gSteamGpu, gSteamLearn, gVideoBacklight, gGamepadBackli
 static volatile bool gPlexScan, gPlexIcon;
 static bool gCmfGameLag;
 static bool gCmfWarn;
+static bool gTrayAudio = true;  // settings.yaml: deviceTrayIconsAudioDevice
+static bool gTrayPad = true;    // settings.yaml: deviceTrayIconsGamepad
+static void audioTrayUpdate(void);
+static void padCheck(void);
 static void steamUpdate(void);
 static void videoUpdate(void);
 static void gamepadUpdate(void);
@@ -1478,12 +1484,14 @@ static const char *tipText(UINT id) {
     case ID_STEAM_GPU: return "While a Steam window is open and the power brick is plugged in, the GPU is turned on (Standard), so it's ready for games. Back to Eco after Steam closes.";
     case ID_STEAM: return "Turbo (or the game's own mode) while a Steam game is running. The mode you had comes back when it ends.";
     case ID_STEAM_LEARN: return "When you switch modes during a Steam game, the game gets that mode from then on.";
-    case ID_PLEXAUDIO: return "Plex keeps the audio stream open while paused, so Bluetooth headphones stay connected and audio stays in sync.";
+    case ID_PLEXAUDIO: return "Plex keeps the audio stream open while paused, so Bluetooth audio devices stay connected and audio stays in sync.";
     case ID_PLEXSCAN: return "When files in a library's folder are added, removed or renamed, Plex scans that folder once they're complete.";
     case ID_PLEXDARK: return "The Plex app gets a dark gray title bar instead of its light one. Windows 11 only.";
     case ID_PLEXICON: return "The Plex app's windows and shortcuts get Win-Helper's Plex icon.";
     case ID_BTDGAMING: return "Gaming mode (low latency) while a Steam game is running, so sound keeps up with the picture. High quality again when it ends.";
-    case ID_CMF_WARN: return "A notification when the left or right earbud (or the headphones) drop to 10% or below.";
+    case ID_CMF_WARN: return "A notification when the earphones' battery (or either earbud's) drops to 10% or below.";
+    case ID_TRAY_AUDIO: return "A tray icon with the battery and controls of connected Nothing/CMF earphones.";
+    case ID_TRAY_PAD: return "A tray icon with the battery of a connected wireless Xbox controller.";
     case ID_CMF_GAMELAG: return "Low lag mode while a Steam game is running, so sound keeps up better with the picture. Off again when it ends.";
     case ID_SETTINGS: return "Open settings.yaml, which also has the key remaps and the modes for Steam games. Changes apply when you save.";
     case ID_UPDATE: return "Check GitHub for a newer version of Win-Helper, or install the one that was found.";
@@ -1632,6 +1640,12 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_CMF_WARN, gCmfWarn, L"Low battery warning");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
+  {
+    addHeader(settings, L"Device tray icons");
+    addToggle(settings, ID_TRAY_AUDIO, gTrayAudio, L"Audio device");
+    addToggle(settings, ID_TRAY_PAD, gTrayPad, L"Gamepad");
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+  }
   AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit settings file");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, MF_STRING | (gUpdateBusy ? MF_GRAYED : 0), ID_UPDATE,
@@ -1686,6 +1700,8 @@ static void showTrayMenu(void) {
     cmfGameUpdate();
   }
   if (cmd == ID_CMF_WARN) { gCmfWarn = !gCmfWarn; settingsSetBool("nothingEarphonesLowBatteryWarning", gCmfWarn); }
+  if (cmd == ID_TRAY_AUDIO) { gTrayAudio = !gTrayAudio; settingsSetBool("deviceTrayIconsAudioDevice", gTrayAudio); audioTrayUpdate(); }
+  if (cmd == ID_TRAY_PAD) { gTrayPad = !gTrayPad; settingsSetBool("deviceTrayIconsGamepad", gTrayPad); padCheck(); }
   if (cmd == ID_SETTINGS) settingsEdit();
   if (cmd == ID_UPDATE) { if (gPendingTag[0]) updateInstallPending(); else updateCheck(false); }
   if (cmd == ID_DEBUG) { if (gDebugOn) debugFinish(); else debugStart(); }
@@ -4322,13 +4338,13 @@ static void debugFinish(void) {
 #define FOUND_ADMIN   2
 #define FOUND_REMAPS  8
 #define FOUND_UPDATES 16
-#define FOUND_JUMP    32
+#define FOUND_TRAY_AUDIO 32
 #define FOUND_TBCOLORS 64
 #define FOUND_STEAM   4096
 #define FOUND_GAMEMODES 8192
 #define FOUND_VIDEO   16384
 #define FOUND_GAMEPAD 32768
-#define FOUND_BTD_MODE 65536
+#define FOUND_TRAY_PAD 65536
 #define FOUND_BTD_GAMING 131072
 #define FOUND_DRAG    524288
 #define FOUND_PLEX_SCAN 1048576
@@ -4344,7 +4360,7 @@ static void debugFinish(void) {
 #define FOUND_ALL     (FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
                        FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES |  FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
-                       FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO)
+                       FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO | FOUND_TRAY_AUDIO | FOUND_TRAY_PAD)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
@@ -4355,7 +4371,7 @@ typedef struct {
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
-  bool winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag;
+  bool winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag, trayAudio, trayPad;
   bool cmfWarn;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
@@ -4573,6 +4589,13 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     } else if (!strcmp(key, "balancedModeGames")) {  // 1.33: converted to gHelperSteamGameModes
       st->found |= FOUND_OBSOLETE;
       inBalanced = !*value;
+    } else if (!strcmp(key, "deviceTrayIconsAudioDevice") || !strcmp(key, "deviceTrayIconsGamepad")) {
+      bool audio = key[15] == 'A';
+      if (!yamlBool(value, audio ? &st->trayAudio : &st->trayPad)) {
+        snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo);
+        return false;
+      }
+      st->found |= audio ? FOUND_TRAY_AUDIO : FOUND_TRAY_PAD;
     } else if (!strcmp(key, "appIconsFolder")) {  // up to 1.49: replaced by built-in icons
       st->found |= FOUND_OBSOLETE;
     } else if (!strcmp(key, "plexAppIcon") || !strcmp(key, "nothingEarphonesLowLagForSteamGames") ||
@@ -4699,6 +4722,11 @@ static const char kSecCmf[] =
   "# Nothing/CMF earphones\n"
   "# ======================================================================================\n"
   "\n";
+static const char kSecTray[] =
+  "# ======================================================================================\n"
+  "# Device tray icons\n"
+  "# ======================================================================================\n"
+  "\n";
 static const char kSecSteam[] =
   "# ======================================================================================\n"
   "# G-Helper\n"
@@ -4769,6 +4797,8 @@ static const char kHelpBtdMode[] =
 static char kHelpBtdGames[640];
 static char kHelpAltClick[640];
 static char kHelpWinCtrl[640];
+static char kHelpTrayAudio[640];
+static char kHelpTrayPad[640];
 static const char kHelpRemaps[] =
   "# Key remaps: key combinations that send other keys. One indented line per remap:\n"
   "#   the keys you press   modifiers joined with +, then one key, like Ctrl+Shift+7.\n"
@@ -4806,6 +4836,8 @@ static void helpInit(void) {
   helpFromTip(kHelpBtdGames, ID_BTDGAMING);
   helpFromTip(kHelpAltClick, ID_ALTCLICK);
   helpFromTip(kHelpWinCtrl, ID_WINCTRL);
+  helpFromTip(kHelpTrayAudio, ID_TRAY_AUDIO);
+  helpFromTip(kHelpTrayPad, ID_TRAY_PAD);
 }
 
 // Writes a key or value, quoted only if YAML would otherwise misread it.
@@ -4925,6 +4957,8 @@ static void settingsWrite(void) {
           gBtdGaming ? "true" : "false");
   fprintf(f, "\n%s%snothingEarphonesLowLagForSteamGames: %s\n\n%snothingEarphonesLowBatteryWarning: %s\n", kSecCmf, kHelpCmfLag,
           gCmfGameLag ? "true" : "false", kHelpCmfWarn, gCmfWarn ? "true" : "false");
+  fprintf(f, "\n%s%sdeviceTrayIconsAudioDevice: %s\n\n%sdeviceTrayIconsGamepad: %s\n", kSecTray, kHelpTrayAudio,
+          gTrayAudio ? "true" : "false", kHelpTrayPad, gTrayPad ? "true" : "false");
   settingsCloseWrite(f, path, tmp);
 }
 
@@ -5063,6 +5097,11 @@ static void settingsApply(Settings *st, bool userEdit) {
     iconsUpdate();
   }
   gCmfWarn = st->cmfWarn;
+  if (st->trayAudio != gTrayAudio || st->trayPad != gTrayPad) {
+    gTrayAudio = st->trayAudio;
+    gTrayPad = st->trayPad;
+    if (gWnd) { audioTrayUpdate(); padCheck(); }
+  }
   if (st->cmfGameLag != gCmfGameLag) {
     gCmfGameLag = st->cmfGameLag;
     if (gWnd) cmfGameUpdate();
@@ -5118,7 +5157,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = true;
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = true;
   st->cmfWarn = true;  // for anything the file leaves out
   st->tbAppCount = 1;  // plexDarkBarColor: true
   snprintf(st->tbApps[0], 64, "Plex.exe");
@@ -5133,7 +5172,7 @@ static bool settingsDocsCurrent(const char *text) {
                                        kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
                                        kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kHelpRemaps, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecSteam, kSecBacklight, kSecBtd,
-                                       kSecCmf, kHelpCmfLag, kHelpCmfWarn };
+                                       kSecCmf, kHelpCmfLag, kHelpCmfWarn, kSecTray, kHelpTrayAudio, kHelpTrayPad };
   static char plain[65536];  // without the \r an editor may have added
   size_t o = 0;
   for (const char *c = text; *c && o < sizeof plain - 1; c++)
@@ -5767,7 +5806,7 @@ static int audioIconLevel(const CmfState *s) {
 static void audioTrayUpdate(void) {
   if (!gWnd) return;
   CmfState s = cmfState();
-  if (!s.connected) {
+  if (!s.connected || !gTrayAudio) {
     if (gAudioShown) Shell_NotifyIconW(NIM_DELETE, &gAudioNid);
     gAudioShown = false;
     return;
@@ -5879,6 +5918,13 @@ static void padTrayUpdate(void);
 
 static void padCheck(void) {  // main thread: devices changed, or once a minute
   if (!gWnd) return;
+  if (!gTrayPad) {  // the icon is turned off: nothing to check
+    gPadName[0] = 0;
+    gPadLevel = gPadSteps = -1;
+    KillTimer(gWnd, TIMER_PAD_BATTERY);
+    padTrayUpdate();
+    return;
+  }
   wchar_t name[64] = L"";
   int steps = -1;
   bool wireless = gGamepad && padXInput(&steps);

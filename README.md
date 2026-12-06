@@ -27,7 +27,7 @@ Small Windows background app with a set of tweaks for a Windows computer:
 - **Sennheiser BTD 700**: the Bluetooth dongle switches to gaming mode during Steam
   games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 - **Nothing/CMF earphones**: battery levels, noise cancellation and low lag mode for Nothing
-  and CMF earbuds and headphones from a tray icon of their own, low lag mode during Steam games, and a
+  and CMF earphones from a tray icon of their own, low lag mode during Steam games, and a
   low battery warning
   (see [Nothing/CMF earphones](#nothingcmf-earphones)).
 - **Gamepad**: a tray icon with the battery of a wireless Xbox controller (see
@@ -204,8 +204,8 @@ gHelperSteamGameModes:
 
 ### Bluetooth audio sync
 
-With Bluetooth headphones, Plex's audio can go out of sync after you pause or skip:
-Plex closes the audio stream, and the headphones reconnect with a different delay.
+With Bluetooth audio devices, Plex's audio can go out of sync after you pause or skip:
+Plex closes the audio stream, and the audio device reconnects with a different delay.
 Win-Helper adds `audio-stream-silence=yes` to Plex's player settings
 (`%LOCALAPPDATA%\Plex\mpv.conf`, and Plex HTPC's), so Plex plays silence while paused
 instead and the delay stays the same (`plexKeepAudioOpenWhilePaused`, on by default).
@@ -280,14 +280,14 @@ sennheiserBtd700GamingModeForSteamGames: true
 
 ## Nothing/CMF earphones
 
-While Nothing or CMF earbuds or headphones are connected to the computer (CMF Buds, Buds Pro,
-Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the earphones icon's
-menu (see [Connected device tray icons](#connected-device-tray-icons)) has the device's
+While Nothing or CMF earphones are connected to the computer (CMF Buds, Buds Pro,
+Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the audio device icon's
+menu (see [Device tray icons](#device-tray-icons)) has the device's
 name as its header, then:
 
 - **Battery:** left, right and case for earbuds (L, R, C), with "(charging)" where they charge; one
-  level for headphones. The case only reports its level now and then (while a bud is in
-  it, or just after opening it), and is left out while it doesn't. The levels are also in the earphones icon's tooltip.
+  level for single-battery earphones. The case only reports its level now and then (while a bud is in
+  it, or just after opening it), and is left out while it doesn't. The levels are also in the audio device icon's tooltip.
 - **Noise cancellation:** on, or noise control off. (If they're in Transparency mode, it
   shows unchecked, and turning it on switches to noise cancellation.)
 - **Low lag mode**, on or off.
@@ -298,7 +298,7 @@ In the main tray menu and the settings file:
   lag mode turns on when a Steam game starts and off again when it ends. If you turn it
   off during a game, it stays off until the game ends.
 - **Low battery warning** (`nothingEarphonesLowBatteryWarning`, on by default): a
-  notification when an earbud (or the headphones) drops to 10% or below, once until it has
+  notification when the earphones' battery (or either earbud's) drops to 10% or below, once until it has
   been charged above that again.
 
 Noise cancellation and low lag mode only show once the device has reported them, so a
@@ -311,26 +311,30 @@ app uses. The protocol details come from the open-source projects
 Buds 2. Another app that keeps the same channel open (such as Attune) can keep Win-Helper
 from connecting.
 
-## Connected device tray icons
+## Device tray icons
 
 Besides Win-Helper's own icon, two more show in the tray while their devices are there.
-Windows 11 puts a new tray icon in the hidden overflow area (the ^ arrow) at first: drag it
-onto the taskbar to keep it visible.
+Each can be turned off in the tray menu (**Device tray icons** → **Audio device**,
+**Gamepad**; `deviceTrayIconsAudioDevice` and `deviceTrayIconsGamepad` in the settings
+file). Windows 11 puts a new tray icon in the hidden overflow area (the ^ arrow) at first:
+drag it onto the taskbar to keep it visible.
 
-### Earphones
+### Audio device
 
-The **earphones icon** (headphones) shows while Nothing/CMF earphones are connected. Its
+The **audio device icon** (a pair of headphones) shows while Nothing/CMF earphones are
+connected. Its
 menu has the device's name, its battery levels, and what you switch on the spot and isn't
 stored: noise cancellation and low lag mode (see [Nothing/CMF earphones](#nothingcmf-earphones)).
 The icon has 5 battery dots under the headphones for the lower earbud's level (or the
-headphones'): each dot is 20%, and the last one shows at half strength when it stands for
+earphones' single level): each dot is 20%, and the last one shows at half strength when it stands for
 10% or less. The whole icon turns yellow at 20% or less, red at 10% or less. Its tooltip
-shows the device's name and battery levels.
+shows the device's name and battery levels. With the icon turned off, low lag mode during
+Steam games and the low battery warning (from Win-Helper's main icon) still work.
 
 ### Gamepad
 
 While a wireless Xbox controller is connected (over Bluetooth), a **gamepad icon** shows in
-the tray with its battery: 5 dots under the gamepad, like the earphones icon's (each dot 20%,
+the tray with its battery: 5 dots under the gamepad, like the audio device icon's (each dot 20%,
 yellow at 20% or less, red at 10% or less). Its tooltip and menu show the controller's name
 and level. The level is the percentage Windows shows in Settings > Bluetooth & devices; if
 Windows has none, the controller's own rough level (full, medium, low or empty) is used. It
@@ -386,6 +390,8 @@ plexAppIcon: true
 sennheiserBtd700GamingModeForSteamGames: true
 nothingEarphonesLowLagForSteamGames: true
 nothingEarphonesLowBatteryWarning: true
+deviceTrayIconsAudioDevice: true
+deviceTrayIconsGamepad: true
 ```
 
 The file is divided into a section per feature, with a comment above every setting
@@ -418,7 +424,9 @@ always be copied back from there.
 | `plexAppIcon` | Win-Helper's Plex icon for the Plex app, see [Custom icon](#custom-icon). `true` by default |
 | `sennheiserBtd700GamingModeForSteamGames` | BTD 700 in gaming mode while a Steam game runs. `true` by default |
 | `nothingEarphonesLowLagForSteamGames` | Nothing/CMF earphones' low lag mode during Steam games, see [Nothing/CMF earphones](#nothingcmf-earphones). `true` by default |
-| `nothingEarphonesLowBatteryWarning` | Notify when an earbud (or the headphones) drops to 10% or below |
+| `nothingEarphonesLowBatteryWarning` | Notify when the earphones' battery (or either earbud's) drops to 10% or below |
+| `deviceTrayIconsAudioDevice` | The audio device icon, see [Device tray icons](#device-tray-icons). `true` by default |
+| `deviceTrayIconsGamepad` | The gamepad icon, see [Device tray icons](#device-tray-icons). `true` by default |
 
 ## Debug mode
 
