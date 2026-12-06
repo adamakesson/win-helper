@@ -37,7 +37,14 @@ Small Windows background app with a set of tweaks for a Windows computer:
 
 ### Three-finger drag
 
-- The cursor follows **whichever finger moves the most**, like ThreeFingerDragOnWindows.
+Normally, to drag something with a touchpad (move a window, select text, move a file), you
+press and hold the touchpad's button, or tap twice and keep your finger down, and move
+while you hold it. Three-finger drag, which Macs have, makes that one easy movement: put
+**three fingers** on the touchpad and slide them. Whatever is under the cursor is dragged
+along, as if you were holding the left mouse button, and it's dropped when you lift your
+fingers. There's no button to press or keep pressed, so you can drag as far and as long as
+you like, lifting and re-placing your fingers along the way.
+
 - **Pointer speed matches Windows exactly.** While you use one finger normally, Win-Helper
   compares your finger's movement with how far Windows moves the cursor and learns
   Windows' speed curve from that. The curve is saved in `%APPDATA%\Win-Helper\speed-curve.txt`
