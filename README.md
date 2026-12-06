@@ -21,9 +21,9 @@ Small Windows background app with a set of tweaks for a Windows computer:
   (see [Keyboard backlight](#keyboard-backlight)).
 - **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on (on the power
   brick) and games run in turbo (see [G-Helper](#g-helper)).
-- **Plex**: a custom icon and a dark title bar for the Plex app, Bluetooth audio that stays in sync after
-  pausing, and library scans as soon as files are added
-  (see [Plex](#plex)).
+- **Plex**: Bluetooth audio that stays in sync after pausing, library scans as soon as
+  files are added, and a dark title bar and a custom icon for the Plex app (see
+  [Plex](#plex)).
 - **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
   mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 - **Nothing/CMF earphones**: battery levels, noise cancellation and low lag mode for Nothing
@@ -202,27 +202,6 @@ gHelperSteamGameModes:
 
 ## Plex
 
-### Custom icon
-
-Win-Helper has a Plex icon built in, which replaces Plex's own icon in the app's
-**windows** (title bar, taskbar button, Alt+Tab) and its **shortcuts** (Start menu,
-taskbar pins, desktop) (`plexAppIcon`, on by default; tray icon →
-**Custom icon**).
-
-- Turning it off gives Plex its own icon back, in its shortcuts too: Win-Helper remembers
-  their original icons (`shortcut-icons.txt`), and puts them back when uninstalled. If the
-  original icon file is gone, the shortcut gets the app's own icon.
-- When a Plex update puts its original shortcut back, Win-Helper changes it again.
-- Windows caches taskbar pin icons, so a pinned app can take a sign-out (or restarting
-  Explorer) to show its new icon.
-
-### Dark title bar
-
-The Plex app keeps a light title bar even when Windows is in dark mode. Win-Helper gives
-its windows a dark gray one (#1C1C1C) with white text and buttons, the way Mica For
-Everyone does (`plexDarkBarColor`, on by default; tray icon → **Dark title
-bar**). Windows 11 only.
-
 ### Bluetooth audio sync
 
 With Bluetooth headphones, Plex's audio can go out of sync after you pause or skip:
@@ -258,6 +237,27 @@ notice (`plexScanOnFileChanges`, on by default).
   from the registry.
 - It works for folders on this PC. Changes on a NAS or network share made from another
   computer often aren't reported to Windows at all, so they can't be noticed this way.
+
+### Dark title bar
+
+The Plex app keeps a light title bar even when Windows is in dark mode. Win-Helper gives
+its windows a dark gray one (#1C1C1C) with white text and buttons, the way Mica For
+Everyone does (`plexDarkBarColor`, on by default; tray icon → **Dark title
+bar**). Windows 11 only.
+
+### Custom icon
+
+Win-Helper has a Plex icon built in, which replaces Plex's own icon in the app's
+**windows** (title bar, taskbar button, Alt+Tab) and its **shortcuts** (Start menu,
+taskbar pins, desktop) (`plexAppIcon`, on by default; tray icon →
+**Custom icon**).
+
+- Turning it off gives Plex its own icon back, in its shortcuts too: Win-Helper remembers
+  their original icons (`shortcut-icons.txt`), and puts them back when uninstalled. If the
+  original icon file is gone, the shortcut gets the app's own icon.
+- When a Plex update puts its original shortcut back, Win-Helper changes it again.
+- Windows caches taskbar pin icons, so a pinned app can take a sign-out (or restarting
+  Explorer) to show its new icon.
 
 ## Sennheiser BTD 700
 
