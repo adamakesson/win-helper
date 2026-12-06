@@ -1755,7 +1755,7 @@ static void showTrayMenu(void) {
   if (learned == 0) _snwprintf(status, 96, L"Pointer speed: learning, move one finger normally");
   else _snwprintf(status, 96, L"Pointer speed: %d of %d speed ranges learned", learned, LEARN_BINS);
   wchar_t title[48];
-  _snwprintf(title, 48, L"Win-Helper %hs", APP_VERSION_STR);
+  _snwprintf(title, 48, L"Win-Helper v%hs", APP_VERSION_STR);
   wchar_t install[64];
   _snwprintf(install, 64, L"Install Win-Helper %hs", gPendingTag[0] == 'v' ? gPendingTag + 1 : gPendingTag);
 
@@ -1774,10 +1774,10 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_DRAG, gThreeFingerDrag, L"Enabled");
     if (gThreeFingerDrag) {
       addToggle(settings, ID_TP_CHECK, gTpCheck, L"Check Windows' touchpad settings");
-      AppendMenuW(settings, MF_STRING, ID_TP_OPEN, L"Edit touchpad settings");
       if (learned < LEARN_BINS) addHeader(settings, status);  // pointer speed, until it's all learned
       AppendMenuW(settings, MF_STRING, ID_RELEARN, L"Relearn pointer speed");
     }
+    AppendMenuW(settings, MF_STRING, ID_TP_OPEN, L"Edit touchpad settings");  // also while it's off
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   addHeader(settings, L"Keyboard");
