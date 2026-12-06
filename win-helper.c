@@ -178,6 +178,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define ID_TRAY_AUDIO 134
 #define ID_TRAY_PAD 135
 #define ID_TP_CHECK 136
+#define ID_TP_OPEN 137
 #define ID_CMF_FIRST 150
 #define ID_CMF_ANC 150   // noise cancellation
 #define ID_CMF_LAG 155
@@ -1485,6 +1486,7 @@ static const char *tipText(UINT id) {
     case ID_AUTOUPDATE: return "Shortly after Win-Helper starts, check GitHub for a newer version and offer to install it.";
     case ID_DRAG: return "On Precision Touchpads: put three fingers down and move to drag, as if holding the left button.";
     case ID_TP_CHECK: return "When three-finger drag is turned on or Win-Helper starts, check Windows' touchpad settings and offer to change any that get in the way.";
+    case ID_TP_OPEN: return "Open Windows' touchpad settings (Settings > Bluetooth & devices > Touchpad).";
     case ID_RELEARN: return "Forget the learned pointer speed and learn it again while you move one finger normally.";
     case ID_WINCTRL: return "Both Windows keys work as Ctrl, like Cmd on a Mac: Win+C copies, Win+V pastes. Left Alt+W gives you the Windows key.";
     case ID_ALTCLICK: return "Alt+left-click gives a right-click, and a three-finger drag started with Alt held is a right-button drag.";
@@ -1772,6 +1774,7 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_DRAG, gThreeFingerDrag, L"Enabled");
     if (gThreeFingerDrag) {
       addToggle(settings, ID_TP_CHECK, gTpCheck, L"Check Windows' touchpad settings");
+      AppendMenuW(settings, MF_STRING, ID_TP_OPEN, L"Edit touchpad settings");
       if (learned < LEARN_BINS) addHeader(settings, status);  // pointer speed, until it's all learned
       AppendMenuW(settings, MF_STRING, ID_RELEARN, L"Relearn pointer speed");
     }
@@ -1848,6 +1851,7 @@ static void showTrayMenu(void) {
     settingsSetBool("threeFingerDrag", gThreeFingerDrag);
     if (gThreeFingerDrag) tpCheckSoon();
   }
+  if (cmd == ID_TP_OPEN) launchAsUser(L"ms-settings:devices-touchpad");
   if (cmd == ID_TP_CHECK) {
     gTpCheck = !gTpCheck;
     settingsSetBool("threeFingerDragCheckTouchpadSettings", gTpCheck);

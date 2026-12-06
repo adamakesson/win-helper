@@ -58,7 +58,8 @@ Small Windows background app with a set of tweaks for a Windows computer:
   setting is still in the way (or you said no), a notification says what to change, and
   clicking it opens Settings → Bluetooth & devices → Touchpad. **Don't ask again** in the
   question (or tray icon → **Check Windows' touchpad settings**,
-  `threeFingerDragCheckTouchpadSettings`) turns the check off.
+  `threeFingerDragCheckTouchpadSettings`) turns the check off. Tray icon → **Edit touchpad
+  settings** opens Windows' touchpad settings any time.
 
 **Credit:** Win-Helper's three-finger drag is inspired by
 [ThreeFingerDragOnWindows](https://github.com/ClementGre/ThreeFingerDragOnWindows) by
