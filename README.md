@@ -252,6 +252,8 @@ Win-Helper has a Plex icon built in, which replaces Plex's own icon in the app's
 taskbar pins, desktop) (`plexAppIcon`, on by default; tray icon →
 **Custom icon**).
 
+<img src="docs/plex-icon.png" width="64" height="64" alt="Win-Helper's Plex icon">
+
 - Turning it off gives Plex its own icon back, in its shortcuts too: Win-Helper remembers
   their original icons (`shortcut-icons.txt`), and puts them back when uninstalled. If the
   original icon file is gone, the shortcut gets the app's own icon.
@@ -318,6 +320,11 @@ Each can be turned off in the tray menu (**Device tray icons** → **Audio devic
 **Gamepad**; `deviceTrayIconsAudioDevice` and `deviceTrayIconsGamepad` in the settings
 file). Windows 11 puts a new tray icon in the hidden overflow area (the ^ arrow) at first:
 drag it onto the taskbar to keep it visible.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/device-tray-icons-light.png">
+  <img src="docs/device-tray-icons-dark.png" width="450" alt="The audio device icon at 100%, 55%, 18% (yellow) and 8% (red) battery, and the gamepad icon at 70%">
+</picture>
 
 ### Audio device
 

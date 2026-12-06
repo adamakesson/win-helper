@@ -5693,8 +5693,8 @@ static void cmfBatteryText(const CmfState *s, wchar_t *out, size_t n) {
   else _snwprintf(out, n, L"%ls \x00B7 %ls \x00B7 %ls", part[0], part[1], part[2]);
 }
 
-// ---- the audio icon: a second tray icon, shown while Nothing/CMF earphones are connected
-// or the Sennheiser BTD 700 is plugged in, with their controls in its menu
+// ---- the audio device icon: a second tray icon, shown while Nothing/CMF earphones are
+// connected (and deviceTrayIconsAudioDevice is on), with their controls in its menu
 
 static NOTIFYICONDATAW gAudioNid;
 static bool gAudioShown;
