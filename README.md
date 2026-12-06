@@ -352,6 +352,16 @@ and level. The level is the percentage Windows shows in Settings > Bluetooth & d
 Windows has none, the controller's own rough level (full, medium, low or empty) is used. It
 is checked when devices change and once a minute.
 
+## Debug mode
+
+Tray icon → **Start debug mode**, reproduce the problem, then press **Esc** (or choose
+**Finish debug mode**): a `Win-Helper debug log <date>.txt` appears on the desktop. While debug
+mode is on, Esc only finishes it and isn't passed on to apps. It starts with the app's state
+(Windows version, touchpad details, learned speed curve) followed by events: drags,
+filtered touchpad artefacts, cursor lag, learning, key remaps and left-clicks, and
+Steam windows, games, gamepads, G-Helper mode switches and the keyboard backlight.
+It never records what you type. Logging costs nothing while off.
+
 ## Setup
 
 1. In **Settings → Bluetooth & devices → Touchpad**, set three-finger swipes and taps to
@@ -366,16 +376,6 @@ If you decline the UAC prompt, Win-Helper runs from where it is, without admin r
 doesn't ask again; tray icon → **Run as administrator** installs it later.
 
 Built for Windows 10/11 with a Precision Touchpad.
-
-## Debug mode
-
-Tray icon → **Start debug mode**, reproduce the problem, then press **Esc** (or choose
-**Finish debug mode**): a `Win-Helper debug log <date>.txt` appears on the desktop. While debug
-mode is on, Esc only finishes it and isn't passed on to apps. It starts with the app's state
-(Windows version, touchpad details, learned speed curve) followed by events: drags,
-filtered touchpad artefacts, cursor lag, learning, key remaps and left-clicks, and
-Steam windows, games, gamepads, G-Helper mode switches and the keyboard backlight.
-It never records what you type. Logging costs nothing while off.
 
 ## Updating
 
