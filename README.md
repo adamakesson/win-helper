@@ -272,7 +272,7 @@ sennheiserBtd700GamingModeForSteamGames: true
 
 - `sennheiserBtd700GamingModeForSteamGames`: `true` for gaming mode while a Steam game runs,
   `false` to leave the mode alone.
-- While the dongle is plugged in, the audio icon's menu has a **Sennheiser BTD 700** section with its current
+- While the dongle is plugged in, the earphones icon's menu has a **Sennheiser BTD 700** section with its current
   **Mode** (asked from the dongle): High quality, Gaming (lower latency, somewhat lower
   sound quality) or Broadcast (Auracast, to any number of nearby Auracast headphones or
   speakers). A mode chosen there lasts until the next Steam game starts or ends.
@@ -285,13 +285,13 @@ sennheiserBtd700GamingModeForSteamGames: true
 ## Nothing/CMF earphones
 
 While Nothing or CMF earbuds or headphones are connected to the computer (CMF Buds, Buds Pro,
-Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the audio icon's
+Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the earphones icon's
 menu (see [Connected device tray icons](#connected-device-tray-icons)) has a **Nothing/CMF earphones** section for them, with the
 device's name under the header:
 
 - **Battery:** left, right and case for earbuds (L, R, C), with "(charging)" where they charge; one
   level for headphones. The case only reports its level now and then (while a bud is in
-  it, or just after opening it), and is left out while it doesn't. The levels are also in the audio icon's tooltip.
+  it, or just after opening it), and is left out while it doesn't. The levels are also in the earphones icon's tooltip.
 - **Noise cancellation:** on, or noise control off. (If they're in Transparency mode, it
   shows unchecked, and turning it on switches to noise cancellation.)
 - **Low lag mode**, on or off.
@@ -320,7 +320,7 @@ onto the taskbar to keep it visible.
 
 ### Earphones
 
-The **audio icon** (headphones) shows while Nothing/CMF earphones are
+The **earphones icon** (headphones) shows while Nothing/CMF earphones are
 connected or the Sennheiser BTD 700 is plugged in. Its menu holds what you switch on the
 spot and isn't stored: the earphones' noise cancellation and low lag mode (with their
 battery levels), and the BTD 700's mode. With earphones connected, the icon has 5 battery dots under
@@ -331,7 +331,7 @@ turns yellow at 20% or less, red at 10% or less. Its tooltip shows the battery l
 ### Gamepad
 
 While a wireless Xbox controller is connected (over Bluetooth), a **gamepad icon** shows in
-the tray with its battery: 5 dots under the gamepad, like the audio icon's (each dot 20%,
+the tray with its battery: 5 dots under the gamepad, like the earphones icon's (each dot 20%,
 yellow at 20% or less, red at 10% or less). Its tooltip and menu show the controller's name
 and level. The level is the percentage Windows shows in Settings > Bluetooth & devices; if
 Windows has none, the controller's own rough level (full, medium, low or empty) is used. It
