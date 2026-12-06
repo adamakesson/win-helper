@@ -34,8 +34,8 @@ def device(name, level, light):
     return out
 Z=3; CELL=150
 font=ImageFont.truetype(sys.argv[1] if len(sys.argv) > 1 else 'Inter-Regular.otf',22)
-items=[('audio-dark.ico',100,'100%'),('audio-dark.ico',55,'55%'),('audio-dark.ico',18,'18%'),('audio-dark.ico',8,'8%'),('gamepad-dark.ico',70,'70%')]
-for light in (False,True):
+items=[('audio-dark.ico',100,'100%'),('audio-dark.ico',50,'50%'),('audio-dark.ico',20,'20%'),('audio-dark.ico',10,'10%'),('gamepad-dark.ico',50,'50%')]
+for light in (False,):  # the dark taskbar version
     bg=(243,243,243) if light else (32,32,32); fg=(30,30,30) if light else (230,230,230)
     img=Image.new('RGB',(CELL*len(items),S*Z+80),bg); dr=ImageDraw.Draw(img)
     for i,(n,l,t) in enumerate(items):

@@ -321,10 +321,7 @@ Each can be turned off in the tray menu (**Device tray icons** → **Audio devic
 file). Windows 11 puts a new tray icon in the hidden overflow area (the ^ arrow) at first:
 drag it onto the taskbar to keep it visible.
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/device-tray-icons-light.png">
-  <img src="docs/device-tray-icons-dark.png" width="450" alt="The audio device icon at 100%, 55%, 18% (yellow) and 8% (red) battery, and the gamepad icon at 70%">
-</picture>
+<img src="docs/device-tray-icons-dark.png" width="375" alt="The audio device icon at 100%, 50%, 20% (yellow) and 10% (red) battery, and the gamepad icon at 50%">
 
 ### Audio device
 
