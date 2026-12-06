@@ -34,13 +34,14 @@ def device(name, level, light):
     return out
 Z=3; CELL=150
 font=ImageFont.truetype(sys.argv[1] if len(sys.argv) > 1 else 'Inter-Regular.otf',22)
-items=[('audio-dark.ico',100,'100%'),('audio-dark.ico',50,'50%'),('audio-dark.ico',20,'20%'),('audio-dark.ico',10,'10%'),('gamepad-dark.ico',50,'50%')]
-for light in (False,):  # the dark taskbar version
-    bg=(243,243,243) if light else (32,32,32); fg=(30,30,30) if light else (230,230,230)
+# One strip per icon, on a dark taskbar, at 100%, 50%, 20% (yellow) and 10% (red).
+for icon,out in (('audio-dark.ico','audio-device'),('gamepad-dark.ico','gamepad')):
+    items=[(icon,100,'100%'),(icon,50,'50%'),(icon,20,'20%'),(icon,10,'10%')]
+    bg=(32,32,32); fg=(230,230,230)
     img=Image.new('RGB',(CELL*len(items),S*Z+80),bg); dr=ImageDraw.Draw(img)
     for i,(n,l,t) in enumerate(items):
-        ic=device(n,l,light).resize((S*Z,S*Z),Image.NEAREST)
+        ic=device(n,l,False).resize((S*Z,S*Z),Image.NEAREST)
         x=i*CELL+(CELL-S*Z)//2; img.paste(ic,(x,18),ic)
         w=dr.textlength(t,font=font); dr.text((i*CELL+(CELL-w)/2,S*Z+34),t,fill=fg,font=font)
-    img.save(R + 'docs/device-tray-icons-%s.png'%('light' if light else 'dark'))
+    img.save(R + 'docs/%s-tray-icon.png' % out)
 pl=Image.open(R+'plex.ico'); pl.size=(128,128); pl.convert('RGBA').save(R + 'docs/plex-icon.png')

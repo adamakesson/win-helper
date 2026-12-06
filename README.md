@@ -321,9 +321,9 @@ Each can be turned off in the tray menu (**Device tray icons** → **Audio devic
 file). Windows 11 puts a new tray icon in the hidden overflow area (the ^ arrow) at first:
 drag it onto the taskbar to keep it visible.
 
-<img src="docs/device-tray-icons-dark.png" width="375" alt="The audio device icon at 100%, 50%, 20% (yellow) and 10% (red) battery, and the gamepad icon at 50%">
-
 ### Audio device
+
+<img src="docs/audio-device-tray-icon.png" width="300" alt="The audio device icon at 100%, 50%, 20% (yellow) and 10% (red) battery">
 
 The **audio device icon** (a pair of headphones) shows while Nothing/CMF earphones are
 connected. Its
@@ -336,6 +336,8 @@ shows the device's name and battery levels. With the icon turned off, low lag mo
 Steam games and the low battery warning (from Win-Helper's main icon) still work.
 
 ### Gamepad
+
+<img src="docs/gamepad-tray-icon.png" width="300" alt="The gamepad icon at 100%, 50%, 20% (yellow) and 10% (red) battery">
 
 While a wireless Xbox controller is connected (over Bluetooth), a **gamepad icon** shows in
 the tray with its battery: 5 dots under the gamepad, like the audio device icon's (each dot 20%,
