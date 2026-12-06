@@ -286,7 +286,7 @@ sennheiserBtd700GamingModeForSteamGames: true
 
 While Nothing or CMF earbuds or headphones are connected to the computer (CMF Buds, Buds Pro,
 Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the audio icon's
-menu (see [Settings](#settings)) has a **Nothing/CMF earphones** section for them, with the
+menu (see [Tray icons](#tray-icons)) has a **Nothing/CMF earphones** section for them, with the
 device's name under the header:
 
 - **Battery:** left, right and case for earbuds (L, R, C), with "(charging)" where they charge; one
@@ -312,15 +312,30 @@ app uses. The protocol details come from the open-source projects
 Buds 2. Another app that keeps the same channel open (such as Attune) can keep Win-Helper
 from connecting.
 
-## Gamepad
+## Tray icons
+
+Besides Win-Helper's own icon, two more show in the tray while their devices are there.
+Windows 11 puts a new tray icon in the hidden overflow area (the ^ arrow) at first: drag it
+onto the taskbar to keep it visible.
+
+### Audio
+
+The **audio icon** (headphones) shows while Nothing/CMF earphones are
+connected or the Sennheiser BTD 700 is plugged in. Its menu holds what you switch on the
+spot and isn't stored: the earphones' noise cancellation and low lag mode (with their
+battery levels), and the BTD 700's mode. With earphones connected, the icon has 5 battery dots under
+the headphones for the lower earbud's level (or the headphones'): each dot is 20%, and the
+last one shows at half strength when it stands for 10% or less. The whole icon
+turns yellow at 20% or less, red at 10% or less. Its tooltip shows the battery levels and the dongle's mode.
+
+### Gamepad
 
 While a wireless Xbox controller is connected (over Bluetooth), a **gamepad icon** shows in
 the tray with its battery: 5 dots under the gamepad, like the audio icon's (each dot 20%,
 yellow at 20% or less, red at 10% or less). Its tooltip and menu show the controller's name
 and level. The level is the percentage Windows shows in Settings > Bluetooth & devices; if
 Windows has none, the controller's own rough level (full, medium, low or empty) is used. It
-is checked when devices change and once a minute. Windows 11 puts a new tray icon in the
-hidden overflow area at first: drag it onto the taskbar to keep it visible.
+is checked when devices change and once a minute.
 
 ## Setup
 
@@ -348,15 +363,6 @@ Three-finger drag has an **Enabled** item; while it's off, the rest of its secti
 hidden. The explanations above the settings in the file are the same
 as the menu items' tooltips. Hover over an item for a moment to see what it does, and
 **About**, under the app name, opens this page.
-
-A second tray icon, the **audio icon** (headphones), shows while Nothing/CMF earphones are
-connected or the Sennheiser BTD 700 is plugged in. Its menu holds what you switch on the
-spot and isn't stored: the earphones' noise cancellation and low lag mode (with their
-battery levels), and the BTD 700's mode. With earphones connected, the icon has 5 battery dots under
-the headphones for the lower earbud's level (or the headphones'): each dot is 20%, and the
-last one shows at half strength when it stands for 10% or less. The whole icon
-turns yellow at 20% or less, red at 10% or less. Its tooltip shows the battery levels and the dongle's mode. Windows 11 puts a new tray icon in the hidden overflow area (the ^ arrow) at
-first: drag it onto the taskbar to keep it visible.
 
 ```yaml
 runAtStartup: true
