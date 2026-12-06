@@ -140,6 +140,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define TIMER_APPBAR 11
 #define TIMER_GHELPER_UP 12
 #define TIMER_BTD_WAKE 13
+#define TIMER_PAD_SOON 16     // a few quick gamepad checks after devices change
 #define TIMER_PAD_BATTERY 15  // while a wireless gamepad is connected: its battery, once a minute
 #define TIMER_GAME_FRONT 14  // while a Steam game runs: is its window in front (gamepad backlight)
 #define TIMER_UPDATE_CHECK 5
@@ -3189,6 +3190,8 @@ static void videoQuit(void) {
 
 static bool gGamepadBacklight = true;  // settings.yaml: keyboardBacklightOffForGamepadGames
 static bool gGamepad;                  // a gamepad is connected
+static int gPadSoon;                   // quick gamepad battery checks left after a device change
+static wchar_t gPadName[64];           // the wireless gamepad shown in the gamepad icon ("": none)
 
 static bool gamepadConnected(void) {
   UINT count = 0;
@@ -3268,6 +3271,8 @@ static void gamepadsChanged(void) {
   gGamepad = now;
   gamepadBacklightEvaluate();
   padCheck();
+  gPadSoon = 6;  // and every 2 seconds for a while: a controller that just connected may not report itself yet
+  SetTimer(gWnd, TIMER_PAD_SOON, 2000, NULL);
 }
 
 // After loading settings, and at startup.
@@ -5828,7 +5833,6 @@ static HICON gPadIcon;
 static int gPadIconKey = -2;  // (declared before audioTrayRefreshIcon)
 static int gPadLevel = -1;        // %, -1 not known
 static int gPadSteps = -1;        // XInput's 0-3 (empty, low, medium, full) when there's no percentage
-static wchar_t gPadName[64];
 
 // The battery percentage of a connected Bluetooth device whose name contains "Xbox".
 static int padBluetoothBattery(wchar_t *name) {
@@ -5889,7 +5893,9 @@ static void padCheck(void) {  // main thread: devices changed, or once a minute
   gPadSteps = steps;
   if (wireless) wcscpy(gPadName, name);
   else gPadName[0] = 0;
-  if (wireless) SetTimer(gWnd, TIMER_PAD_BATTERY, 60000, NULL);
+  // Once a minute while any gamepad is connected (a wireless one may only report itself a
+  // little after it connects; see also padSoon).
+  if (gGamepad) SetTimer(gWnd, TIMER_PAD_BATTERY, 60000, NULL);
   else KillTimer(gWnd, TIMER_PAD_BATTERY);
   padTrayUpdate();
 }
@@ -6403,6 +6409,11 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); btdDevicesChanged(); return 0; }
       if (wp == TIMER_GAME_FRONT) { gamepadBacklightEvaluate(); return 0; }
       if (wp == TIMER_PAD_BATTERY) { padCheck(); return 0; }
+      if (wp == TIMER_PAD_SOON) {
+        padCheck();
+        if (--gPadSoon <= 0 || gPadName[0]) KillTimer(w, TIMER_PAD_SOON);
+        return 0;
+      }
       if (wp == TIMER_BTD_WAKE) {
         KillTimer(w, TIMER_BTD_WAKE);
         if ((gBtdPresent = btdPresent())) btdApply(true);
