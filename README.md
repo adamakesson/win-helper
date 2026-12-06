@@ -343,7 +343,8 @@ soon as you save; a notification confirms them, or says what's wrong with the fi
 Every on/off setting can also be switched from the tray menu, which changes just that value
 in the file. It has a section for every feature, in the same order as the file, always.
 Three-finger drag and key remaps each have an **Enabled** item; while it's off, the rest
-of their section is hidden.
+of their section is hidden. Hover over an item for a moment to see what it does, and
+**About** at the top opens this page.
 
 A second tray icon, the **audio icon** (headphones), shows while Nothing/CMF earphones are
 connected or the Sennheiser BTD 700 is plugged in. Its menu holds what you switch on the

@@ -81,6 +81,7 @@
 #include <winstring.h>
 #include <propsys.h>
 #include <dwmapi.h>
+#include <commctrl.h>
 #include <tlhelp32.h>
 #include <ctype.h>
 #include <math.h>
@@ -140,6 +141,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define TIMER_APPBAR 11
 #define TIMER_GHELPER_UP 12
 #define TIMER_BTD_WAKE 13
+#define TIMER_MENU_TIP 17     // a tray menu item has been hovered long enough for its tooltip
 #define TIMER_PAD_SOON 16     // a few quick gamepad checks after devices change
 #define TIMER_PAD_BATTERY 15  // while a wireless gamepad is connected: its battery, once a minute
 #define TIMER_GAME_FRONT 14  // while a Steam game runs: is its window in front (gamepad backlight)
@@ -156,6 +158,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define ID_SETTINGS 104
 #define ID_UPDATE 105
 #define ID_AUTOUPDATE 107
+#define ID_ABOUT 108
 #define ID_BTD_MODE 110  // 110-112: the BTD 700 modes
 #define ID_DRAG 120      // the setting toggles
 #define ID_REMAPS 121
@@ -1465,6 +1468,107 @@ static void addChoice(HMENU menu, UINT id, bool chosen, const wchar_t *text) {
   SetMenuItemInfoW(menu, id, FALSE, &mi);
 }
 
+// ---------------------------------------------------------------- tray menu tooltips
+// Windows menus have no tooltips of their own: when an item has been selected (hovered, or
+// reached with the arrow keys) for a moment, a tooltip window is shown beside it.
+
+static const wchar_t *menuTip(UINT id) {
+  switch (id) {
+    case ID_ABOUT: return L"Open Win-Helper's readme on GitHub.";
+    case ID_STARTUP: return L"Start Win-Helper when you sign in to Windows.";
+    case ID_ADMIN: return L"Run with admin rights, so remaps and three-finger drag also work in apps that run as administrator. Asks for permission once.";
+    case ID_AUTOUPDATE: return L"Shortly after Win-Helper starts, check GitHub for a newer version and offer to install it.";
+    case ID_DRAG: return L"On Precision Touchpads: put three fingers down and move to drag, as if holding the left button.";
+    case ID_RELEARN: return L"Forget the learned pointer speed and learn it again while you move one finger normally.";
+    case ID_REMAPS: return L"Windows keys as Ctrl, Alt+click and the shortcuts in the settings file. Turning this off keeps their settings.";
+    case ID_WINCTRL: return L"Both Windows keys work as Ctrl, like Cmd on a Mac: Win+C copies, Win+V pastes. Left Alt+W gives you the Windows key.";
+    case ID_ALTCLICK: return L"Alt+click gives a right-click, and a three-finger drag started with Alt held is a right-button drag.";
+    case ID_VIDEO: return L"Off while a video plays in fullscreen. Back on when you pause, leave fullscreen or switch window.";
+    case ID_GAMEPAD: return L"Off while a Steam game's window is in front and a gamepad is connected.";
+    case ID_STEAM_GPU: return L"While a Steam window is open and the power brick is plugged in, the GPU is turned on (Standard), so it's ready for games. Back to Eco after Steam closes.";
+    case ID_STEAM: return L"Turbo (or the game's own mode) while a Steam game is running. The mode you had comes back when it ends.";
+    case ID_STEAM_LEARN: return L"When you switch modes during a Steam game, the game gets that mode from then on.";
+    case ID_PLEXAUDIO: return L"Plex keeps the audio stream open while paused, so Bluetooth headphones stay connected and audio stays in sync.";
+    case ID_PLEXSCAN: return L"When files in a library's folder are added, removed or renamed, Plex scans that folder once they're complete.";
+    case ID_PLEXDARK: return L"The Plex app gets a dark gray title bar instead of its light one. Windows 11 only.";
+    case ID_PLEXICON: return L"The Plex app's windows and shortcuts get Win-Helper's Plex icon.";
+    case ID_BTDGAMING: return L"Gaming mode (low latency) while a Steam game is running, so sound keeps up with the picture. High quality again when it ends.";
+    case ID_CMF_GAMELAG: return L"Low lag mode while a Steam game is running, so sound keeps up better with the picture. Off again when it ends.";
+    case ID_SETTINGS: return L"Open settings.yaml, which also has the key remaps and the modes for Steam games. Changes apply when you save.";
+    case ID_UPDATE: return L"Check GitHub for a newer version of Win-Helper, or install the one that was found.";
+    case ID_DEBUG: return L"Log what Win-Helper does. When you finish (or press Esc), the log is saved to your desktop.";
+    case ID_QUIT: return L"Close Win-Helper until you start it again.";
+    case ID_CMF_ANC: return L"Noise cancellation on, or noise control off.";
+    case ID_CMF_LAG: return L"Lower audio latency, so sound keeps up better with the picture.";
+    case ID_BTD_MODE: return L"The best sound quality.";
+    case ID_BTD_MODE + 1: return L"Low latency, so sound keeps up with the picture.";
+    case ID_BTD_MODE + 2: return L"Broadcasts the sound (Auracast), so several headphones can listen at once.";
+  }
+  return NULL;
+}
+
+static void launchAsUser(const wchar_t *exe);
+static HWND gTip;
+static TOOLINFOW gTipInfo;
+static const wchar_t *gTipText;
+static RECT gTipItem;  // the selected item, on screen
+
+static void menuTipHide(void) {
+  KillTimer(gWnd, TIMER_MENU_TIP);
+  if (gTip) SendMessageW(gTip, TTM_TRACKACTIVATE, FALSE, (LPARAM)&gTipInfo);
+}
+
+// WM_MENUSELECT: a new item is selected, or the menu closed.
+static void menuTipSelect(WPARAM wp, LPARAM lp) {
+  menuTipHide();
+  HMENU m = (HMENU)lp;
+  UINT id = LOWORD(wp), flags = HIWORD(wp);
+  if (!m || flags == 0xFFFF || (flags & MF_POPUP)) return;
+  const wchar_t *text = menuTip(id);
+  if (!text) return;
+  int n = GetMenuItemCount(m);
+  for (int i = 0; i < n; i++) {
+    if (GetMenuItemID(m, i) != id) continue;
+    if (!GetMenuItemRect(NULL, m, i, &gTipItem)) return;
+    gTipText = text;
+    SetTimer(gWnd, TIMER_MENU_TIP, 600, NULL);
+    return;
+  }
+}
+
+static void menuTipShow(void) {
+  KillTimer(gWnd, TIMER_MENU_TIP);
+  if (!gTip) {
+    INITCOMMONCONTROLSEX icc = { sizeof icc, ICC_WIN95_CLASSES };  // the tooltip window class
+    InitCommonControlsEx(&icc);
+    gTip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
+                           0, 0, 0, 0, gWnd, NULL, GetModuleHandleW(NULL), NULL);
+    if (!gTip) return;
+    gTipInfo.cbSize = sizeof gTipInfo;
+    gTipInfo.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+    gTipInfo.hwnd = gWnd;
+    gTipInfo.uId = 1;
+    gTipInfo.lpszText = (LPWSTR)L"";
+    SendMessageW(gTip, TTM_ADDTOOLW, 0, (LPARAM)&gTipInfo);
+    SendMessageW(gTip, TTM_SETMAXTIPWIDTH, 0, MulDiv(320, GetDpiForSystem(), 96));  // wraps longer texts
+  }
+  gTipInfo.lpszText = (LPWSTR)gTipText;
+  SendMessageW(gTip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&gTipInfo);
+  // Beside the menu, to the right of the item, or to the left if it doesn't fit on that screen.
+  LRESULT size = SendMessageW(gTip, TTM_GETBUBBLESIZE, 0, (LPARAM)&gTipInfo);
+  int w = LOWORD(size), h = HIWORD(size), gap = MulDiv(4, GetDpiForSystem(), 96);
+  MONITORINFO mi = { 0 };
+  mi.cbSize = sizeof mi;
+  GetMonitorInfoW(MonitorFromRect(&gTipItem, MONITOR_DEFAULTTONEAREST), &mi);
+  int x = gTipItem.right + gap, y = gTipItem.top;
+  if (x + w > mi.rcWork.right) x = gTipItem.left - gap - w;
+  if (x < mi.rcWork.left) x = mi.rcWork.left;
+  if (y + h > mi.rcWork.bottom) y = mi.rcWork.bottom - h;
+  SendMessageW(gTip, TTM_TRACKPOSITION, 0, MAKELPARAM(x, y));
+  SendMessageW(gTip, TTM_TRACKACTIVATE, TRUE, (LPARAM)&gTipInfo);
+  SetWindowPos(gTip, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);  // above the menu
+}
+
 static void showTrayMenu(void) {
   POINT p;
   GetCursorPos(&p);
@@ -1480,6 +1584,7 @@ static void showTrayMenu(void) {
 
   // The menu: the settings (what settings.yaml holds, in its order, every section always),
   // then the rest. The devices' controls are in the audio icon's menu.
+  AppendMenuW(menu, MF_STRING, ID_ABOUT, L"About");
   addHeader(menu, title);
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   addHeader(settings, L"General");
@@ -1544,9 +1649,11 @@ static void showTrayMenu(void) {
   AppendMenuW(menu, MF_STRING, ID_QUIT, L"Quit");
 
   SetForegroundWindow(gWnd);
-  int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, 0, gWnd, NULL);
+  int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, gWnd, NULL);  // (notifies: tooltips)
+  menuTipHide();
   PostMessageW(gWnd, WM_NULL, 0, 0);
   DestroyMenu(menu);
+  if (cmd == ID_ABOUT) launchAsUser(L"https://github.com/adamakesson/win-helper#readme");  // (the browser without admin rights)
   if (cmd == ID_RELEARN) { curveClear(); curveSave(); }
   if (cmd == ID_STARTUP) toggleSetting(&gRunAtStartup);
   if (cmd == ID_ADMIN) toggleSetting(&gRunAsAdmin);
@@ -6382,7 +6489,8 @@ static void showAudioMenu(void) {
   }
   if (!s.connected && !gBtdPresent) { DestroyMenu(menu); return; }
   SetForegroundWindow(gWnd);
-  int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, 0, gWnd, NULL);
+  int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, gWnd, NULL);  // (notifies: tooltips)
+  menuTipHide();
   PostMessageW(gWnd, WM_NULL, 0, 0);
   DestroyMenu(menu);
   s = cmfState();
@@ -6400,6 +6508,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_INPUT:
       onRawInput((HRAWINPUT)lp);
       break;  // DefWindowProc must still see WM_INPUT
+    case WM_MENUSELECT: menuTipSelect(wp, lp); return 0;
     case WM_TIMER:
       if (wp == TIMER_RELEASE) { endDrag(); return 0; }
       if (wp == TIMER_SETTINGS) { KillTimer(w, TIMER_SETTINGS); settingsLoad(true); return 0; }
@@ -6408,6 +6517,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_APPBAR) { KillTimer(w, TIMER_APPBAR); videoUpdate(); return 0; }
       if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); btdDevicesChanged(); return 0; }
       if (wp == TIMER_GAME_FRONT) { gamepadBacklightEvaluate(); return 0; }
+      if (wp == TIMER_MENU_TIP) { menuTipShow(); return 0; }
       if (wp == TIMER_PAD_BATTERY) { padCheck(); return 0; }
       if (wp == TIMER_PAD_SOON) {
         padCheck();
