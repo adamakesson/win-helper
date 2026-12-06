@@ -4,8 +4,8 @@
 > **This app was written with AI (Claude) for my own private use.**
 >
 > It's shared as-is, with no support, no guarantees and no promise of updates. It's
-> built for one specific computer setup (a Precision Touchpad and a Swedish keyboard
-> layout) and may not work, or may behave unexpectedly, on yours.
+> built for one specific computer setup and may not work, or may behave unexpectedly, on
+> yours.
 >
 > Win-Helper runs with administrator rights and intercepts your keyboard, mouse and
 > touchpad input. **Read the code before you run it**, and use it entirely at your own
@@ -17,21 +17,21 @@ Small Windows background app with a set of tweaks for a Windows computer:
   windows or select text, as if holding the left button.
 - **Keyboard**: the Windows keys act as Ctrl, Alt+click is a right-click, and key remaps
   that send other keys, which you can change in the settings file (see [Keyboard](#keyboard)).
+- **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
+  (see [Keyboard backlight](#keyboard-backlight)).
 - **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on (on the power
   brick) and games run in turbo (see [G-Helper](#g-helper)).
 - **Plex**: a custom icon and a dark title bar for the Plex app, Bluetooth audio that stays in sync after
   pausing, and library scans as soon as files are added
   (see [Plex](#plex)).
-- **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
-  (see [Keyboard backlight](#keyboard-backlight)).
-- **Gamepad battery**: a tray icon with the battery of a wireless Xbox controller (see
-  [Gamepad battery](#gamepad-battery)).
 - **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
   mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 - **Nothing/CMF earphones**: battery levels, noise cancellation and low lag mode for Nothing
   and CMF earbuds and headphones from a tray icon of their own, low lag mode during Steam games, and a
   low battery warning
   (see [Nothing/CMF earphones](#nothingcmf-earphones)).
+- **Gamepad**: a tray icon with the battery of a wireless Xbox controller (see
+  [Gamepad](#gamepad)).
 
 ## Three-finger drag
 
@@ -121,6 +121,39 @@ keyboardRemaps:
   typing its characters, even when Alt with the same key is remapped.
 - An entry with a mistake is skipped, with a notification saying why; the others still
   work. `keyboardRemaps: {}` turns them all off.
+
+## Keyboard backlight
+
+On ASUS laptops (TUF and ROG), the keyboard backlight turns off when you don't need it, and
+comes back at the brightness G-Helper has saved for plugged in or battery.
+
+### Fullscreen videos
+
+The backlight is off while a video plays in fullscreen, and comes back when you pause,
+leave fullscreen or switch to another window.
+
+- It works in any app that shows up in the Windows media controls (the popup with play and
+  pause you get with the volume keys): Plex, YouTube in Chrome or Edge, Firefox, VLC, and
+  so on. The fullscreen window and the playing app have to be the same app, so a fullscreen
+  game with music playing in the background doesn't count.
+- In a browser, Windows only knows that the browser is playing, not which tab: a browser in
+  F11 fullscreen with music in another tab counts as a video.
+- The backlight is set the way G-Helper does it: through ASUS's system driver on TUF
+  models, and through the keyboard's lighting controller on ROG models. Only the
+  brightness changes, not colours or effects.
+- `keyboardBacklightOffOnFullscreenVideoPlayback: false` turns it off.
+
+### Gamepad games
+
+The backlight is off while a Steam game's window is in front and a gamepad is connected,
+and comes back when you switch to another window, the game ends or the gamepad
+disconnects (or turns off).
+
+- Any game controller counts: Xbox, PlayStation and other USB or Bluetooth controllers.
+  Win-Helper only notices them being connected; it never reads their input.
+- A window counts as the game's when its program is in the game's folder in your Steam
+  library.
+- `keyboardBacklightOffForGamepadGames: false` turns it off.
 
 ## G-Helper
 
@@ -226,49 +259,6 @@ notice (`plexScanOnFileChanges`, on by default).
 - It works for folders on this PC. Changes on a NAS or network share made from another
   computer often aren't reported to Windows at all, so they can't be noticed this way.
 
-## Keyboard backlight
-
-On ASUS laptops (TUF and ROG), the keyboard backlight turns off when you don't need it, and
-comes back at the brightness G-Helper has saved for plugged in or battery.
-
-### Fullscreen videos
-
-The backlight is off while a video plays in fullscreen, and comes back when you pause,
-leave fullscreen or switch to another window.
-
-- It works in any app that shows up in the Windows media controls (the popup with play and
-  pause you get with the volume keys): Plex, YouTube in Chrome or Edge, Firefox, VLC, and
-  so on. The fullscreen window and the playing app have to be the same app, so a fullscreen
-  game with music playing in the background doesn't count.
-- In a browser, Windows only knows that the browser is playing, not which tab: a browser in
-  F11 fullscreen with music in another tab counts as a video.
-- The backlight is set the way G-Helper does it: through ASUS's system driver on TUF
-  models, and through the keyboard's lighting controller on ROG models. Only the
-  brightness changes, not colours or effects.
-- `keyboardBacklightOffOnFullscreenVideoPlayback: false` turns it off.
-
-### Gamepad games
-
-The backlight is off while a Steam game's window is in front and a gamepad is connected,
-and comes back when you switch to another window, the game ends or the gamepad
-disconnects (or turns off).
-
-- Any game controller counts: Xbox, PlayStation and other USB or Bluetooth controllers.
-  Win-Helper only notices them being connected; it never reads their input.
-- A window counts as the game's when its program is in the game's folder in your Steam
-  library.
-- `keyboardBacklightOffForGamepadGames: false` turns it off.
-
-## Gamepad battery
-
-While a wireless Xbox controller is connected (over Bluetooth), a **gamepad icon** shows in
-the tray with its battery: 5 dots under the gamepad, like the audio icon's (each dot 20%,
-yellow at 20% or less, red at 10% or less). Its tooltip and menu show the controller's name
-and level. The level is the percentage Windows shows in Settings > Bluetooth & devices; if
-Windows has none, the controller's own rough level (full, medium, low or empty) is used. It
-is checked when devices change and once a minute. Windows 11 puts a new tray icon in the
-hidden overflow area at first: drag it onto the taskbar to keep it visible.
-
 ## Sennheiser BTD 700
 
 The [Sennheiser BTD 700](https://www.sennheiser-hearing.com/products/btd-700) Bluetooth
@@ -321,6 +311,16 @@ app uses. The protocol details come from the open-source projects
 [cmfpc](https://github.com/jainharshall/cmf); Win-Helper's code is its own. Tested with CMF
 Buds 2. Another app that keeps the same channel open (such as Attune) can keep Win-Helper
 from connecting.
+
+## Gamepad
+
+While a wireless Xbox controller is connected (over Bluetooth), a **gamepad icon** shows in
+the tray with its battery: 5 dots under the gamepad, like the audio icon's (each dot 20%,
+yellow at 20% or less, red at 10% or less). Its tooltip and menu show the controller's name
+and level. The level is the percentage Windows shows in Settings > Bluetooth & devices; if
+Windows has none, the controller's own rough level (full, medium, low or empty) is used. It
+is checked when devices change and once a minute. Windows 11 puts a new tray icon in the
+hidden overflow area at first: drag it onto the taskbar to keep it visible.
 
 ## Setup
 
