@@ -140,6 +140,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define TIMER_APPBAR 11
 #define TIMER_GHELPER_UP 12
 #define TIMER_BTD_WAKE 13
+#define TIMER_PAD_BATTERY 15  // while a wireless gamepad is connected: its battery, once a minute
 #define TIMER_GAME_FRONT 14  // while a Steam game runs: is its window in front (gamepad backlight)
 #define TIMER_UPDATE_CHECK 5
 #define UPDATE_CHECK_DELAY_MS 30000  // after starting: give the network time to come up after login
@@ -183,6 +184,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define WM_CMF_CHANGED (WM_APP + 11)  // from the CMF Buds thread: their state changed
 #define WM_AUDIO_TRAY (WM_APP + 12)   // the audio icon (earphones, BTD 700) was clicked
 #define WM_AUDIO_CHANGED (WM_APP + 13)  // from the BTD 700 thread: its mode is known or changed
+#define WM_PAD_TRAY (WM_APP + 14)     // the gamepad icon was clicked
 #define WM_WATCH_UPDATE (WM_APP + 10)  // update the window notifications (not from inside one of them)  // to the remap thread: wParam key, lParam KM_* modifiers
 #define UPDATE_API L"https://api.github.com/repos/adamakesson/win-helper/releases/latest"
 
@@ -263,6 +265,8 @@ static UINT gTaskbarCreated;
 static NOTIFYICONDATAW gNid;
 static void audioTrayRemove(void);  // the audio icon (with the Nothing/CMF earphones code)
 static void audioTrayUpdate(void);
+static void padTrayRemove(void);    // the gamepad icon (after it)
+static void padCheck(void);
 static HICON gIcon;
 static volatile HWND gHookWnd;          // remap thread's window
 static volatile bool gPhysCtrl, gPhysAlt;  // physical Ctrl / Alt held (set by the remap thread)
@@ -1413,6 +1417,7 @@ static void quit(void) {
   videoQuit();
   Shell_NotifyIconW(NIM_DELETE, &gNid);
   audioTrayRemove();
+  padTrayRemove();
   DestroyWindow(gWnd);
 }
 
@@ -3262,6 +3267,7 @@ static void gamepadsChanged(void) {
   if (now != gGamepad) LOG("gamepad %s\n", now ? "connected" : "disconnected");
   gGamepad = now;
   gamepadBacklightEvaluate();
+  padCheck();
 }
 
 // After loading settings, and at startup.
@@ -5646,10 +5652,10 @@ static int gAudioIconKey = -2;  // what gAudioIcon shows: battery level, -1 none
 
 // Headphones, white or black to suit the taskbar. With a battery level (0-100), also 5
 // battery dots under them, and the whole icon yellow at 20% or less, red at 10% or less.
-static HICON makeAudioIcon(int level) {
+static HICON makeDeviceIcon(int darkRes, int level) {  // darkRes: the icon for a dark taskbar; +1 for a light one
   int size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem());
   bool light = lightTaskbar();
-  int res = light ? 5 : 4;
+  int res = light ? darkRes + 1 : darkRes;
   if (level < 0) {
     HICON icon = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(res), IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
     return icon ? icon : LoadIconW(NULL, IDI_APPLICATION);
@@ -5757,7 +5763,7 @@ static void audioTrayUpdate(void) {
   int level = audioIconLevel(&s), key = level + (lightTaskbar() ? 1000 : 0);
   if (!gAudioIcon || key != gAudioIconKey) {
     HICON old = gAudioIcon;
-    gAudioIcon = makeAudioIcon(level);
+    gAudioIcon = makeDeviceIcon(4, level);
     gAudioIconKey = key;
     if (old) DestroyIcon(old);
   }
@@ -5786,9 +5792,14 @@ static void audioTrayUpdate(void) {
   else gAudioShown = Shell_NotifyIconW(NIM_ADD, &gAudioNid) != 0;
 }
 
-static void audioTrayRefreshIcon(void) {  // the taskbar's theme changed
+static void padTrayUpdate(void);
+static int gPadIconKey;
+
+static void audioTrayRefreshIcon(void) {  // the taskbar's theme changed (the gamepad icon too)
   gAudioIconKey = -2;
   if (gAudioShown) audioTrayUpdate();
+  gPadIconKey = -2;
+  padTrayUpdate();
 }
 
 static void audioNotify(const wchar_t *title, const wchar_t *text) {  // from the audio icon if shown
@@ -5804,6 +5815,148 @@ static void audioNotify(const wchar_t *title, const wchar_t *text) {  // from th
 static void audioTrayRemove(void) {
   if (gAudioShown) Shell_NotifyIconW(NIM_DELETE, &gAudioNid);
   gAudioShown = false;
+}
+
+// ---- the gamepad icon: a third tray icon, shown while a wireless Xbox controller is
+// connected, with its battery. The level comes from the controller's Bluetooth device
+// (the percentage Windows shows in Settings > Bluetooth & devices), or else from XInput
+// (only empty, low, medium or full). Checked when devices change and once a minute.
+
+static NOTIFYICONDATAW gPadNid;
+static bool gPadShown;
+static HICON gPadIcon;
+static int gPadIconKey = -2;  // (declared before audioTrayRefreshIcon)
+static int gPadLevel = -1;        // %, -1 not known
+static int gPadSteps = -1;        // XInput's 0-3 (empty, low, medium, full) when there's no percentage
+static wchar_t gPadName[64];
+
+// The battery percentage of a connected Bluetooth device whose name contains "Xbox".
+static int padBluetoothBattery(wchar_t *name) {
+  static const DEVPROPKEY battery = { { 0x104EA319, 0x6EE2, 0x4701, { 0xBD, 0x47, 0x8D, 0xDB, 0xF4, 0x25, 0xBB, 0xE5 } }, 2 };
+  HDEVINFO set = SetupDiGetClassDevsW(NULL, NULL, NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+  if (set == INVALID_HANDLE_VALUE) return -1;
+  SP_DEVINFO_DATA dev = { 0 };
+  dev.cbSize = sizeof dev;
+  int level = -1;
+  for (DWORD i = 0; level < 0 && SetupDiEnumDeviceInfo(set, i, &dev); i++) {
+    DEVPROPTYPE type;
+    BYTE value = 0;
+    if (!SetupDiGetDevicePropertyW(set, &dev, &battery, &type, &value, sizeof value, NULL, 0) || type != DEVPROP_TYPE_BYTE) continue;
+    wchar_t friendly[64] = L"";
+    if (!SetupDiGetDeviceRegistryPropertyW(set, &dev, SPDRP_FRIENDLYNAME, NULL, (BYTE *)friendly, sizeof friendly, NULL))
+      SetupDiGetDeviceRegistryPropertyW(set, &dev, SPDRP_DEVICEDESC, NULL, (BYTE *)friendly, sizeof friendly, NULL);
+    wchar_t lower[64];
+    wcscpy(lower, friendly);
+    _wcslwr(lower);
+    if (!wcsstr(lower, L"xbox")) continue;
+    level = value <= 100 ? value : -1;
+    wcscpy(name, friendly);
+  }
+  SetupDiDestroyDeviceInfoList(set);
+  return level;
+}
+
+// Is a wireless XInput controller connected? steps gets its 0-3 battery level.
+static bool padXInput(int *steps) {
+  static HMODULE xinput;
+  typedef struct { BYTE type, level; } BatteryInfo;  // XINPUT_BATTERY_INFORMATION
+  typedef DWORD (WINAPI *XInputBatteryFn)(DWORD, BYTE, BatteryInfo *);
+  static XInputBatteryFn battery;
+  if (!xinput && (xinput = LoadLibraryW(L"xinput1_4.dll")) != NULL)
+    battery = (XInputBatteryFn)(void *)GetProcAddress(xinput, "XInputGetBatteryInformation");
+  for (DWORD i = 0; battery && i < 4; i++) {
+    BatteryInfo b = { 0, 0 };
+    if (battery(i, 0 /* the gamepad */, &b) != ERROR_SUCCESS) continue;
+    if (b.type == 0 /* disconnected */ || b.type == 1 /* wired */) continue;
+    *steps = b.level <= 3 ? b.level : -1;
+    return true;
+  }
+  return false;
+}
+
+static void padTrayUpdate(void);
+
+static void padCheck(void) {  // main thread: devices changed, or once a minute
+  if (!gWnd) return;
+  wchar_t name[64] = L"";
+  int steps = -1;
+  bool wireless = gGamepad && padXInput(&steps);
+  int level = wireless ? padBluetoothBattery(name) : -1;
+  if (!name[0]) wcscpy(name, L"Xbox controller");
+  if (wireless != (gPadName[0] != 0) || level != gPadLevel || steps != gPadSteps)
+    LOG("gamepad battery: %s%ls, %d%%, XInput level %d\n", wireless ? "" : "none", wireless ? name : L"", level, steps);
+  gPadLevel = level;
+  gPadSteps = steps;
+  if (wireless) wcscpy(gPadName, name);
+  else gPadName[0] = 0;
+  if (wireless) SetTimer(gWnd, TIMER_PAD_BATTERY, 60000, NULL);
+  else KillTimer(gWnd, TIMER_PAD_BATTERY);
+  padTrayUpdate();
+}
+
+// The level the icon shows: the percentage, or XInput's steps as 100/60/20/10.
+static int padIconLevel(void) {
+  if (!gPadName[0]) return -1;
+  if (gPadLevel >= 0) return gPadLevel;
+  static const int fromSteps[4] = { 10, 20, 60, 100 };
+  return gPadSteps >= 0 ? fromSteps[gPadSteps] : -1;
+}
+
+static void padBatteryText(wchar_t *out, size_t n) {
+  static const wchar_t *const steps[4] = { L"empty", L"low", L"medium", L"full" };
+  if (gPadLevel >= 0) _snwprintf(out, n, L"Battery %d%%", gPadLevel);
+  else if (gPadSteps >= 0) _snwprintf(out, n, L"Battery %ls", steps[gPadSteps]);
+  else _snwprintf(out, n, L"Battery not known");
+}
+
+static void padTrayUpdate(void) {
+  if (!gWnd) return;
+  if (!gPadName[0]) {
+    if (gPadShown) Shell_NotifyIconW(NIM_DELETE, &gPadNid);
+    gPadShown = false;
+    return;
+  }
+  int level = padIconLevel(), key = level + (lightTaskbar() ? 1000 : 0);
+  if (!gPadIcon || key != gPadIconKey) {
+    HICON old = gPadIcon;
+    gPadIcon = makeDeviceIcon(6, level);
+    gPadIconKey = key;
+    if (old) DestroyIcon(old);
+  }
+  gPadNid.cbSize = sizeof gPadNid;
+  gPadNid.hWnd = gWnd;
+  gPadNid.uID = 3;
+  gPadNid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  gPadNid.uCallbackMessage = WM_PAD_TRAY;
+  gPadNid.hIcon = gPadIcon;
+  wchar_t battery[48];
+  padBatteryText(battery, 48);
+  _snwprintf(gPadNid.szTip, 128, L"%ls: %ls", gPadName, battery);
+  if (gPadShown) Shell_NotifyIconW(NIM_MODIFY, &gPadNid);
+  else gPadShown = Shell_NotifyIconW(NIM_ADD, &gPadNid) != 0;
+}
+
+static void padTrayRemove(void) {
+  if (gPadShown) Shell_NotifyIconW(NIM_DELETE, &gPadNid);
+  gPadShown = false;
+}
+
+static void showPadMenu(void) {
+  if (!gPadName[0]) return;
+  POINT p;
+  GetCursorPos(&p);
+  HMENU menu = CreatePopupMenu();
+  wchar_t name[72], battery[48], line[60];
+  addHeader(menu, L"Gamepad");
+  _snwprintf(name, 72, L"    %ls", gPadName);
+  addHeader(menu, name);
+  padBatteryText(battery, 48);
+  _snwprintf(line, 60, L"    %ls", battery);
+  addHeader(menu, line);
+  SetForegroundWindow(gWnd);
+  TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, 0, gWnd, NULL);
+  PostMessageW(gWnd, WM_NULL, 0, 0);
+  DestroyMenu(menu);
 }
 
 // The buds reported something (WM_CMF_CHANGED): tooltip, low battery warning, low lag.
@@ -6249,6 +6402,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_APPBAR) { KillTimer(w, TIMER_APPBAR); videoUpdate(); return 0; }
       if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); btdDevicesChanged(); return 0; }
       if (wp == TIMER_GAME_FRONT) { gamepadBacklightEvaluate(); return 0; }
+      if (wp == TIMER_PAD_BATTERY) { padCheck(); return 0; }
       if (wp == TIMER_BTD_WAKE) {
         KillTimer(w, TIMER_BTD_WAKE);
         if ((gBtdPresent = btdPresent())) btdApply(true);
@@ -6297,6 +6451,9 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CANCEL_DRAG:
       if (gReleasePending) { LOG("cursor moved during grace period\n"); endDrag(); }
       return 0;
+    case WM_PAD_TRAY:
+      if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) showPadMenu();
+      return 0;
     case WM_AUDIO_TRAY:
       if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) showAudioMenu();
       return 0;
@@ -6319,6 +6476,8 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         trayAdd();
         gAudioShown = false;  // added again, if it applies
         audioTrayUpdate();
+        gPadShown = false;
+        padTrayUpdate();
         gAppBar = false;  // its app bars are gone too
         videoUpdate();
         return 0;
@@ -6405,6 +6564,7 @@ static int run(void) {
   // When running elevated, let the (non-elevated) taskbar reach us.
   ChangeWindowMessageFilterEx(gWnd, WM_TRAY, MSGFLT_ALLOW, NULL);
   ChangeWindowMessageFilterEx(gWnd, WM_AUDIO_TRAY, MSGFLT_ALLOW, NULL);
+  ChangeWindowMessageFilterEx(gWnd, WM_PAD_TRAY, MSGFLT_ALLOW, NULL);
   ChangeWindowMessageFilterEx(gWnd, WM_APPBAR_NOTIFY, MSGFLT_ALLOW, NULL);  // from Explorer, which isn't elevated
   ChangeWindowMessageFilterEx(gWnd, gTaskbarCreated, MSGFLT_ALLOW, NULL);
   ChangeWindowMessageFilterEx(gWnd, WM_COMMAND, MSGFLT_ALLOW, NULL);

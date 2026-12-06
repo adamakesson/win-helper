@@ -101,6 +101,28 @@ def headphones(size, color):
     return img.resize((size, size), Image.BOX)
 
 
+def gamepad(size, color):
+    """The gamepad tray icon (battery of a wireless Xbox controller): a plain outline of
+    a gamepad's body and grips, in the headphones' line weight."""
+    from PIL import ImageChops
+    S = size * SS
+    k = S
+    sw = max(size / 10.7, 1.0) * SS
+
+    def shape(g):
+        m = Image.new('L', (S, S), 0)
+        d = ImageDraw.Draw(m)
+        d.rounded_rectangle([0.12 * k - g, 0.28 * k - g, 0.88 * k + g, 0.60 * k + g], max(1, 0.14 * k + g), fill=255)
+        for cx in (0.25, 0.75):
+            d.ellipse([cx * k - 0.13 * k - g, 0.36 * k - g, cx * k + 0.13 * k + g, 0.80 * k + g], fill=255)
+        return m
+
+    ring = ImageChops.subtract(shape(0), shape(-sw))
+    img = Image.new('RGBA', (S, S), tuple(color[:3]) + (0,))
+    img.putalpha(ring)
+    return img.resize((size, size), Image.BOX)
+
+
 tray_sizes = [16, 24, 32]  # the sizes G-Helper's tray icons have, so Windows scales both the same way
 app_sizes = [16, 20, 24, 32, 40, 48, 64, 256]
 save_ico('app.ico', [app_icon(s) for s in app_sizes])
@@ -108,6 +130,8 @@ save_ico('tray-dark.ico', [face(s, (255, 255, 255, 255)) for s in tray_sizes])
 save_ico('tray-light.ico', [face(s, (0, 0, 0, 255)) for s in tray_sizes])
 save_ico('audio-dark.ico', [headphones(s, (255, 255, 255, 255)) for s in tray_sizes])
 save_ico('audio-light.ico', [headphones(s, (0, 0, 0, 255)) for s in tray_sizes])
+save_ico('gamepad-dark.ico', [gamepad(s, (255, 255, 255, 255)) for s in tray_sizes])
+save_ico('gamepad-light.ico', [gamepad(s, (0, 0, 0, 255)) for s in tray_sizes])
 
 # preview for checking by eye
 if __name__ == '__main__':

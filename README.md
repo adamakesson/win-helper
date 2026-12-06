@@ -24,6 +24,8 @@ Small Windows background app with a set of tweaks for a Windows computer:
   (see [Plex](#plex)).
 - **Keyboard backlight off during fullscreen videos and gamepad games** on ASUS laptops
   (see [Keyboard backlight](#keyboard-backlight)).
+- **Gamepad battery**: a tray icon with the battery of a wireless Xbox controller (see
+  [Gamepad battery](#gamepad-battery)).
 - **Sennheiser BTD 700**: the Bluetooth dongle's mode is kept as you set it, with gaming
   mode during Steam games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 - **Nothing/CMF earphones**: battery levels, noise cancellation and low lag mode for Nothing
@@ -254,6 +256,16 @@ disconnects (or turns off).
 - A window counts as the game's when its program is in the game's folder in your Steam
   library.
 - `keyboardBacklightOffForGamepadGames: false` turns it off.
+
+## Gamepad battery
+
+While a wireless Xbox controller is connected (over Bluetooth), a **gamepad icon** shows in
+the tray with its battery: 5 dots under the gamepad, like the audio icon's (each dot 20%,
+yellow at 20% or less, red at 10% or less). Its tooltip and menu show the controller's name
+and level. The level is the percentage Windows shows in Settings > Bluetooth & devices; if
+Windows has none, the controller's own rough level (full, medium, low or empty) is used. It
+is checked when devices change and once a minute. Windows 11 puts a new tray icon in the
+hidden overflow area at first: drag it onto the taskbar to keep it visible.
 
 ## Sennheiser BTD 700
 
