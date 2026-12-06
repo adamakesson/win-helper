@@ -95,9 +95,8 @@
 
 #define DRAG_FINGERS              3      // fingers that start a drag
 static bool gThreeFingerDrag = true;      // settings.yaml: threeFingerDrag
-static volatile bool gKeyRemapsOn = true; // settings.yaml: keyRemapsEnabled
-static volatile bool gWinAsCtrl = true;   // settings.yaml: keyRemapsWindowsKeysAsCtrl
-static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsRightClick
+static volatile bool gWinAsCtrl = true;   // settings.yaml: keyboardWindowsKeysAsCtrl
+static volatile bool gAltClick = true;    // settings.yaml: keyboardAltClickAsRightClick
 #define START_THRESHOLD_MM        1.0    // group movement before the button goes down
 #define RELEASE_DELAY_MS          450    // grace period to lift and re-place fingers
 #define CANCEL_MOVE_PX            2      // cursor movement during the grace period that drops immediately
@@ -162,7 +161,6 @@ static volatile bool gAltClick = true;    // settings.yaml: keyRemapsAltClickAsR
 #define ID_ABOUT 108
 #define ID_BTD_MODE 110  // 110-112: the BTD 700 modes
 #define ID_DRAG 120      // the setting toggles
-#define ID_REMAPS 121
 #define ID_WINCTRL 122
 #define ID_VIDEO 123
 #define ID_GAMEPAD 124
@@ -838,7 +836,7 @@ static void processFrame(const Contact *all, int n, int scanTime) {
           gDragSpeed = 0;
           // Alt held as the drag starts: right-button drag (the app sees a plain
           // right-button drag, without Alt).
-          gDragRight = gPhysAlt && gKeyRemapsOn && gAltClick;
+          gDragRight = gPhysAlt && gAltClick;
           if (gDragRight && gHookWnd) SendMessageW(gHookWnd, WM_HOOK_LIFT, 0, 0);
           sendButton(gDragRight ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN);
           gState = DRAGGING;
@@ -932,7 +930,7 @@ static void onRawInput(HRAWINPUT h) {
 
 // ---------------------------------------------------------------- key remap table
 //
-// Filled from the "keyRemaps" section of settings.yaml (defaults below), read by the
+// Filled from the "keyboardRemaps" section of settings.yaml (defaults below), read by the
 // keyboard hook. Written as text like "Ctrl+Shift+7": modifiers, then one key.
 
 #define KM_CTRL  1
@@ -1047,7 +1045,7 @@ static bool addRemap(Remap *list, int *count, const char *from, const char *to, 
   return true;
 }
 
-// Adds the default keyRemaps to what the list already has.
+// Adds the default keyboardRemaps to what the list already has.
 static void defaultRemaps(Remap *list, int *count) {
   char why[160];
   for (size_t i = 0; i < sizeof kDefaultRemaps / sizeof *kDefaultRemaps; i++)
@@ -1104,8 +1102,8 @@ static void sendKey(UINT vk, bool down) {
   if (vk < 256) kLog[vk] = down;
 }
 
-// Are the Windows keys Ctrl right now? (keyRemapsEnabled and keyRemapsWindowsKeysAsCtrl)
-static bool winIsCtrl(void) { return gKeyRemapsOn && gWinAsCtrl; }
+// Are the Windows keys Ctrl right now? (keyboardWindowsKeysAsCtrl)
+static bool winIsCtrl(void) { return gWinAsCtrl; }
 
 // Is a key physically held that makes this modifier down? (A Ctrl key, or its side's
 // Windows key while those are Ctrl.)
@@ -1285,7 +1283,7 @@ static LRESULT CALLBACK keyboardHook(int code, WPARAM wp, LPARAM lp) {
   }
 
   bool restored = gWinFromW ? false : restoreHidden();  // keep Alt hidden while Win is held
-  if (gKeyRemapsOn && runHotkey(vk)) { kSwallowUp[vk] = true; return 1; }
+  if (runHotkey(vk)) { kSwallowUp[vk] = true; return 1; }
   if (restored) { replayKey(kb); return 1; }
   return CallNextHookEx(NULL, code, wp, lp);
 }
@@ -1304,7 +1302,7 @@ static LRESULT CALLBACK remapMouseHook(int code, WPARAM wp, LPARAM lp) {
   const MSLLHOOKSTRUCT *m = (const MSLLHOOKSTRUCT *)lp;
   if (m->dwExtraInfo == INPUT_MAGIC || wp == WM_MOUSEMOVE) return CallNextHookEx(NULL, code, wp, lp);
 
-  if (wp == WM_LBUTTONDOWN && gPhysAlt && gKeyRemapsOn && gAltClick) {  // Alt+click: plain right-click
+  if (wp == WM_LBUTTONDOWN && gPhysAlt && gAltClick) {  // Alt+click: plain right-click
     liftForRightClick();
     sendMouse(MOUSEEVENTF_RIGHTDOWN, 0);
     gClickRemapped = true;
@@ -1486,7 +1484,6 @@ static const char *tipText(UINT id) {
     case ID_AUTOUPDATE: return "Shortly after Win-Helper starts, check GitHub for a newer version and offer to install it.";
     case ID_DRAG: return "On Precision Touchpads: put three fingers down and move to drag, as if holding the left button.";
     case ID_RELEARN: return "Forget the learned pointer speed and learn it again while you move one finger normally.";
-    case ID_REMAPS: return "Windows keys as Ctrl, Alt+click and the shortcuts in the settings file. Turning this off keeps their settings.";
     case ID_WINCTRL: return "Both Windows keys work as Ctrl, like Cmd on a Mac: Win+C copies, Win+V pastes. Left Alt+W gives you the Windows key.";
     case ID_ALTCLICK: return "Alt+click gives a right-click, and a three-finger drag started with Alt held is a right-button drag.";
     case ID_VIDEO: return "Off while a video plays in fullscreen. Back on when you pause, leave fullscreen or switch window.";
@@ -1501,7 +1498,7 @@ static const char *tipText(UINT id) {
     case ID_BTDGAMING: return "Gaming mode (low latency) while a Steam game is running, so sound keeps up with the picture. High quality again when it ends.";
     case ID_CMF_WARN: return "A notification when the left or right earbud (or the headphones) drop to 10% or below.";
     case ID_CMF_GAMELAG: return "Low lag mode while a Steam game is running, so sound keeps up better with the picture. Off again when it ends.";
-    case ID_SETTINGS: return "Open settings.yaml, which also has the key remaps and the modes for Steam games. Changes apply when you save.";
+    case ID_SETTINGS: return "Open settings.yaml, which also has the keyboard shortcuts and the modes for Steam games. Changes apply when you save.";
     case ID_UPDATE: return "Check GitHub for a newer version of Win-Helper, or install the one that was found.";
     case ID_DEBUG: return "Log what Win-Helper does. When you finish (or press Esc), the log is saved to your desktop.";
     case ID_QUIT: return "Close Win-Helper until you start it again.";
@@ -1615,12 +1612,9 @@ static void showTrayMenu(void) {
     }
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
-  addHeader(settings, L"Key remaps");
-  addToggle(settings, ID_REMAPS, gKeyRemapsOn, L"Enabled");
-  if (gKeyRemapsOn) {
-    addToggle(settings, ID_WINCTRL, gWinAsCtrl, L"Windows keys as Ctrl");
-    addToggle(settings, ID_ALTCLICK, gAltClick, L"Alt+click as right-click");
-  }
+  addHeader(settings, L"Keyboard");
+  addToggle(settings, ID_WINCTRL, gWinAsCtrl, L"Windows keys as Ctrl");
+  addToggle(settings, ID_ALTCLICK, gAltClick, L"Alt+click as right-click");
   AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   {
     addHeader(settings, L"Keyboard backlight");
@@ -1682,9 +1676,8 @@ static void showTrayMenu(void) {
     if (!gThreeFingerDrag) PostMessageW(gWnd, WM_CANCEL_DRAG, 0, 0);
     settingsSetBool("threeFingerDrag", gThreeFingerDrag);
   }
-  if (cmd == ID_REMAPS) { gKeyRemapsOn = !gKeyRemapsOn; settingsSetBool("keyRemapsEnabled", gKeyRemapsOn); }
-  if (cmd == ID_ALTCLICK) { gAltClick = !gAltClick; settingsSetBool("keyRemapsAltClickAsRightClick", gAltClick); }
-  if (cmd == ID_WINCTRL) { gWinAsCtrl = !gWinAsCtrl; settingsSetBool("keyRemapsWindowsKeysAsCtrl", gWinAsCtrl); }
+  if (cmd == ID_ALTCLICK) { gAltClick = !gAltClick; settingsSetBool("keyboardAltClickAsRightClick", gAltClick); }
+  if (cmd == ID_WINCTRL) { gWinAsCtrl = !gWinAsCtrl; settingsSetBool("keyboardWindowsKeysAsCtrl", gWinAsCtrl); }
   if (cmd == ID_VIDEO) {
     gVideoBacklight = !gVideoBacklight;
     settingsSetBool("keyboardBacklightOffOnFullscreenVideoPlayback", gVideoBacklight);
@@ -4395,7 +4388,7 @@ static void debugFinish(void) {
 #define FOUND_CMF_WARN 134217728
 #define FOUND_STEAM_LEARN 268435456
 #define FOUND_ALT_CLICK 536870912
-#define FOUND_ALL     (FOUND_REMAPS_ON | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
+#define FOUND_ALL     (FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
                        FOUND_STARTUP | FOUND_ADMIN | FOUND_REMAPS | FOUND_UPDATES |  FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_GAMEMODES | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
                        FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO)
@@ -4409,7 +4402,7 @@ typedef struct {
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
-  bool keyRemapsOn, winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag;
+  bool winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag;
   bool cmfWarn;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
@@ -4425,7 +4418,7 @@ static HANDLE gSettingsWatch = INVALID_HANDLE_VALUE;
 
 static bool settingsPath(wchar_t *path) { return dataFile(path, L"settings.yaml"); }
 
-// ---- YAML: the subset Win-Helper needs. Top-level "name: value" lines, and "keyRemaps:"
+// ---- YAML: the subset Win-Helper needs. Top-level "name: value" lines, and "keyboardRemaps:"
 // followed by indented "keys: keys" lines. # starts a comment (at the start of a line or
 // after a space); values may be "double" or 'single' quoted.
 
@@ -4570,8 +4563,8 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       if (!tbAddEntry(st, key, value, lineNo, err, errLen)) return false;
       continue;
     }
-    if (indented) {  // an entry under keyRemaps
-      if (!inRemaps) { snprintf(err, errLen, "line %d is indented, but isn't under keyRemaps", lineNo); return false; }
+    if (indented) {  // an entry under keyboardRemaps
+      if (!inRemaps) { snprintf(err, errLen, "line %d is indented, but isn't under keyboardRemaps", lineNo); return false; }
       char why[160];
       if (!*value) snprintf(why, sizeof why, "\"%s\": no keys to send", key);
       if (!*value || !addRemap(st->remaps, &st->remapCount, key, value, why, sizeof why)) {
@@ -4582,14 +4575,16 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     }
 
     inRemaps = inColors = inBalanced = inGameModes = false;
-    if (!strcmp(key, "keyRemapsEnabled") || !strcmp(key, "keyRemapsWindowsKeysAsCtrl") || !strcmp(key, "windowsKeysAsCtrl")) {
-      if (key[0] == 'w') st->found |= FOUND_OBSOLETE;  // its name in 1.49-1.64: rewritten with the new one
-      bool isOn = !strcmp(key, "keyRemapsEnabled");
-      if (!yamlBool(value, isOn ? &st->keyRemapsOn : &st->winAsCtrl)) {
+    if (!strcmp(key, "keyRemapsEnabled")) {
+      st->found |= FOUND_OBSOLETE;  // up to 1.89: the keyboard settings are always in effect
+    } else if (!strcmp(key, "keyboardWindowsKeysAsCtrl") || !strcmp(key, "keyRemapsWindowsKeysAsCtrl") || !strcmp(key, "windowsKeysAsCtrl")) {
+      // Its names in 1.49-1.64 and up to 1.89: rewritten with the new one.
+      if (strncmp(key, "keyboard", 8) != 0) st->found |= FOUND_OBSOLETE;
+      if (!yamlBool(value, &st->winAsCtrl)) {
         snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo);
         return false;
       }
-      st->found |= isOn ? FOUND_REMAPS_ON : FOUND_WIN_CTRL;
+      st->found |= FOUND_WIN_CTRL;
     } else if (!strcmp(key, "threeFingerDrag")) {
       if (!yamlBool(value, &st->threeFingerDrag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_DRAG;
@@ -4641,7 +4636,8 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       if (key[0] == 's') st->found |= FOUND_OBSOLETE;
       if (!yamlBool(value, &st->steamLearn)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_STEAM_LEARN;
-    } else if (!strcmp(key, "keyRemapsAltClickAsRightClick")) {
+    } else if (!strcmp(key, "keyboardAltClickAsRightClick") || !strcmp(key, "keyRemapsAltClickAsRightClick")) {
+      if (key[1] == 'e') st->found |= FOUND_OBSOLETE;  // its name up to 1.89
       if (!yamlBool(value, &st->altClick)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_ALT_CLICK;
     } else if (!strcmp(key, "nothingEarphonesLowBatteryWarning") || !strcmp(key, "cmfBudsLowBatteryWarning")) {
@@ -4683,9 +4679,10 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       st->legacyTb = true;
       st->tbAppCount = 0;
       inColors = !*value;
-    } else if (!strcmp(key, "keyRemaps")) {
+    } else if (!strcmp(key, "keyboardRemaps") || !strcmp(key, "keyRemaps")) {
+      if (key[1] == 'e') st->found |= FOUND_OBSOLETE;  // its name up to 1.89
       if (*value && strcmp(rawValue, "{}") != 0) {
-        snprintf(err, errLen, "keyRemaps (line %d) should be followed by indented lines like  Ctrl+D: Delete", lineNo);
+        snprintf(err, errLen, "%s (line %d) should be followed by indented lines like  Ctrl+D: Delete", key, lineNo);
         return false;
       }
       st->found |= FOUND_REMAPS;
@@ -4736,7 +4733,7 @@ static const char kSecDrag[] =
   "\n";
 static const char kSecRemaps[] =
   "# ======================================================================================\n"
-  "# Key remaps\n"
+  "# Keyboard\n"
   "# ======================================================================================\n"
   "\n";
 static const char kSecPlex[] =
@@ -4817,27 +4814,25 @@ static const char kHelpBtdMode[] =
   "# menu (Sennheiser BTD 700 > Mode).\n"
   "\n";
 static char kHelpBtdGames[640];
-static char kHelpRemapsOn[640];
 static char kHelpAltClick[640];
 static char kHelpWinCtrl[640];
 static const char kHelpRemaps[] =
-  "# Shortcuts that send other keys (while keyRemapsEnabled is true). One indented line\n"
-  "# per remap:\n"
+  "# Shortcuts that send other keys. One indented line per remap:\n"
   "#   the keys you press   modifiers joined with +, then one key, like Ctrl+Shift+7.\n"
   "#   the keys sent        the same way, like Delete or Win+Shift+S.\n"
   "# Like:\n"
-  "#   keyRemaps:\n"
+  "#   keyboardRemaps:\n"
   "#     Ctrl+D: Delete\n"
   "# Writing keys:\n"
   "#   modifiers   Ctrl, Alt, Shift, Win. In the keys you press, Win can't be used, and Ctrl\n"
-  "#               also means the Windows keys while keyRemapsWindowsKeysAsCtrl is on. Alt\n"
+  "#               also means the Windows keys while keyboardWindowsKeysAsCtrl is on. Alt\n"
   "#               is the plain Alt key: AltGr always keeps typing its characters.\n"
   "#   keys        A-Z, 0-9, F1-F24, Delete, Backspace, Enter, Tab, Esc, Space, Left, Right,\n"
   "#               Up, Down, Home, End, PageUp, PageDown, Insert, PrintScreen, or a character\n"
   "#               that has its own key on your keyboard layout, like < or ´ (+ is written\n"
   "#               Ctrl++). Keys containing # or : need quotes: \"Ctrl+#\": Delete\n"
   "# A remap only happens with exactly those modifiers held: Ctrl+D isn't Ctrl+Shift+D.\n"
-  "# {} turns them all off; delete keyRemaps to get the default remaps back.\n";
+  "# {} turns them all off; delete keyboardRemaps to get the default remaps back.\n";
 
 static void helpInit(void) {
   helpFromTip(kHelpStartup, ID_STARTUP);
@@ -4856,7 +4851,6 @@ static void helpInit(void) {
   helpFromTip(kHelpPlexAudio, ID_PLEXAUDIO);
   helpFromTip(kHelpPlexScan, ID_PLEXSCAN);
   helpFromTip(kHelpBtdGames, ID_BTDGAMING);
-  helpFromTip(kHelpRemapsOn, ID_REMAPS);
   helpFromTip(kHelpAltClick, ID_ALTCLICK);
   helpFromTip(kHelpWinCtrl, ID_WINCTRL);
 }
@@ -4947,11 +4941,11 @@ static void settingsWrite(void) {
           kSecGeneral, kHelpStartup, gRunAtStartup ? "true" : "false", kHelpAdmin, gRunAsAdmin ? "true" : "false",
           kHelpUpdates, gCheckUpdates ? "true" : "false");
   fprintf(f, "%s%sthreeFingerDrag: %s\n\n", kSecDrag, kHelpDrag, gThreeFingerDrag ? "true" : "false");
-  fprintf(f, "%s%skeyRemapsEnabled: %s\n\n%skeyRemapsWindowsKeysAsCtrl: %s\n\n%skeyRemapsAltClickAsRightClick: %s\n\n%s",
-          kSecRemaps, kHelpRemapsOn, gKeyRemapsOn ? "true" : "false", kHelpWinCtrl, gWinAsCtrl ? "true" : "false", kHelpAltClick,
+  fprintf(f, "%s%skeyboardWindowsKeysAsCtrl: %s\n\n%skeyboardAltClickAsRightClick: %s\n\n%s",
+          kSecRemaps, kHelpWinCtrl, gWinAsCtrl ? "true" : "false", kHelpAltClick,
           gAltClick ? "true" : "false", kHelpRemaps);
   AcquireSRWLockShared(&gRemapLock);
-  fputs(gRemapCount ? "keyRemaps:\n" : "keyRemaps: {}\n", f);
+  fputs(gRemapCount ? "keyboardRemaps:\n" : "keyboardRemaps: {}\n", f);
   for (int i = 0; i < gRemapCount; i++) {
     fputs("  ", f);
     yamlPut(f, gRemaps[i].fromText);
@@ -5097,7 +5091,6 @@ static void settingsApply(Settings *st, bool userEdit) {
   gRunAtStartup = st->runAtStartup;
   gRunAsAdmin = st->runAsAdmin;
   gCheckUpdates = st->checkUpdates;
-  gKeyRemapsOn = st->keyRemapsOn;
   gWinAsCtrl = st->winAsCtrl;
   gAltClick = st->altClick;
   setRemaps(st->remaps, st->remapCount);
@@ -5151,8 +5144,8 @@ static void settingsApply(Settings *st, bool userEdit) {
   gBtdGaming = st->btdGaming;
   if (btdChanged && gBtdPresent) btdApply(false);
   LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
-      "%d title bar colors, %d key remaps, keyRemapsEnabled %d, keyRemapsWindowsKeysAsCtrl %d\n",
-      gRunAtStartup, gRunAsAdmin, gCheckUpdates, gTbAppCount, gRemapCount, gKeyRemapsOn, gWinAsCtrl);
+      "%d title bar colors, %d key remaps, keyboardWindowsKeysAsCtrl %d\n",
+      gRunAtStartup, gRunAsAdmin, gCheckUpdates, gTbAppCount, gRemapCount, gWinAsCtrl);
   if (st->skipped[0]) LOG("settings: skipped %s\n", st->skipped);
   // From an older version: add missing settings (and the explanation), drop removed ones.
   // Settings added since: insert just those, keeping the user's file (and comments) as is.
@@ -5172,7 +5165,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->keyRemapsOn = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = true;
+  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = true;
   st->cmfWarn = true;  // for anything the file leaves out
   st->tbAppCount = 1;  // plexDarkBarColor: true
   snprintf(st->tbApps[0], 64, "Plex.exe");
@@ -5185,7 +5178,7 @@ static bool settingsDocsCurrent(const char *text) {
   static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpPlexColor,
                                        kHelpPlexAudio, kHelpPlexScan,
                                        kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpGameModes, kHelpVideo, kHelpGamepad, kHelpBtdMode,
-                                       kHelpBtdGames, kHelpRemapsOn, kHelpWinCtrl, kHelpAltClick, kHelpRemaps, kSecGeneral, kSecDrag,
+                                       kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kHelpRemaps, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecSteam, kSecBacklight, kSecBtd,
                                        kSecCmf, kHelpCmfLag, kHelpCmfWarn };
   static char plain[65536];  // without the \r an editor may have added

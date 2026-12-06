@@ -15,8 +15,8 @@ Small Windows background app with a set of tweaks for a Windows computer:
 
 - **Three-finger drag** on Precision Touchpads: put three fingers down and move to drag
   windows or select text, as if holding the left button.
-- **Key remaps**: the Windows keys act as Ctrl, Alt+click is a right-click, and shortcuts
-  that send other keys, which you can change in the settings file (see [Key remaps](#key-remaps)).
+- **Keyboard**: the Windows keys act as Ctrl, Alt+click is a right-click, and shortcuts
+  that send other keys, which you can change in the settings file (see [Keyboard](#keyboard)).
 - **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on (on the power
   brick) and games run in turbo (see [G-Helper](#g-helper)).
 - **Plex**: a custom icon and a dark title bar for the Plex app, Bluetooth audio that stays in sync after
@@ -57,10 +57,11 @@ Small Windows background app with a set of tweaks for a Windows computer:
 Clément Grennerat, which I used before writing this. Win-Helper is a separate implementation
 and contains none of its code.
 
-## Key remaps
+## Keyboard
 
-Key remaps has three parts, turned on and off together with `keyRemapsEnabled` (tray icon → **Key remaps** → **Enabled**). Your remaps stay in the settings file while
-it's off.
+Keyboard has three parts: the Windows keys as Ctrl, Alt+click as right-click, and
+shortcuts. The first two are switched on and off in the tray menu (**Keyboard** section);
+the shortcuts are a list in the settings file.
 
 ### Windows keys as Ctrl
 
@@ -70,13 +71,13 @@ it's off.
   and with other keys it makes Windows-key shortcuts (Alt+W+E opens File Explorer,
   Alt+W+Shift+S takes a screenshot). Windows only lets a physical Windows key lock the PC,
   so Alt+W+L doesn't.
-- `keyRemapsWindowsKeysAsCtrl: false` (tray icon → **Windows keys as Ctrl**)
+- `keyboardWindowsKeysAsCtrl: false` (tray icon → **Windows keys as Ctrl**)
   turns this part off: the Windows keys and Alt+W then work normally.
 
 ### Alt+click as right-click
 
 Holding **Alt** while clicking gives apps a plain right-click, and a three-finger drag
-started with Alt held is a right-button drag. `keyRemapsAltClickAsRightClick: false` (tray
+started with Alt held is a right-button drag. `keyboardAltClickAsRightClick: false` (tray
 icon → **Alt+click as right-click**) turns this part off. (Ctrl+click, and
 Win+click, which is Ctrl+click, stay as they are.)
 
@@ -99,11 +100,11 @@ a plain Delete.
 
 #### Changing them
 
-The remaps are the `keyRemaps` part of the [settings file](#settings), one indented line
+The remaps are the `keyboardRemaps` part of the [settings file](#settings), one indented line
 each, `keys you press: keys sent instead`:
 
 ```yaml
-keyRemaps:
+keyboardRemaps:
   Ctrl+D: Delete
   Ctrl+H: Win+M
 ```
@@ -119,7 +120,7 @@ keyRemaps:
   they act as Ctrl (then `Alt+W` is reserved for the Windows key). `Alt` is the plain Alt key: AltGr always keeps
   typing its characters, even when Alt with the same key is remapped.
 - An entry with a mistake is skipped, with a notification saying why; the others still
-  work. `keyRemaps: {}` turns them all off.
+  work. `keyboardRemaps: {}` turns them all off.
 
 ## G-Helper
 
@@ -343,8 +344,8 @@ soon as you save; a notification confirms them, or says what's wrong with the fi
 
 Every on/off setting can also be switched from the tray menu, which changes just that value
 in the file. It has a section for every feature, in the same order as the file, always.
-Three-finger drag and key remaps each have an **Enabled** item; while it's off, the rest
-of their section is hidden. The explanations above the settings in the file are the same
+Three-finger drag has an **Enabled** item; while it's off, the rest of its section is
+hidden. The explanations above the settings in the file are the same
 as the menu items' tooltips. Hover over an item for a moment to see what it does, and
 **About** at the top opens this page.
 
@@ -362,10 +363,9 @@ runAtStartup: true
 runAsAdministrator: true
 checkForUpdatesOnStart: true
 threeFingerDrag: true
-keyRemapsEnabled: true
-keyRemapsWindowsKeysAsCtrl: true
-keyRemapsAltClickAsRightClick: true
-keyRemaps:
+keyboardWindowsKeysAsCtrl: true
+keyboardAltClickAsRightClick: true
+keyboardRemaps:
   Ctrl+D: Delete
   # ... the other key remaps
 keyboardBacklightOffOnFullscreenVideoPlayback: true
@@ -398,10 +398,9 @@ always be copied back from there.
 | `runAsAdministrator` | Run with admin rights, so it also works in admin windows. Uses a scheduled task (`Win-Helper`), so there's no prompt at login or when starting it from the Start menu. Turning it on asks for admin rights once |
 | `checkForUpdatesOnStart` | Shortly after Win-Helper starts, check here for a newer version. If there is one, it's downloaded in the background and a notification offers it: click it, or choose **Install Win-Helper …** in the tray menu. Silent when there's nothing new |
 | `threeFingerDrag` | Three-finger drag on or off. `true` by default |
-| `keyRemapsEnabled` | Key remaps on or off: `keyRemapsWindowsKeysAsCtrl`, `keyRemapsAltClickAsRightClick` and `keyRemaps`, see [Key remaps](#key-remaps). `true` by default |
-| `keyRemapsWindowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows keys as Ctrl](#windows-keys-as-ctrl). `true` by default |
-| `keyRemapsAltClickAsRightClick` | Alt+click as a right-click, and a three-finger drag started with Alt as a right-button drag, see [Alt+click as right-click](#altclick-as-right-click). `true` by default |
-| `keyRemaps` | Key remaps, see [Key remaps](#key-remaps) |
+| `keyboardWindowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows keys as Ctrl](#windows-keys-as-ctrl). `true` by default |
+| `keyboardAltClickAsRightClick` | Alt+click as a right-click, and a three-finger drag started with Alt as a right-button drag, see [Alt+click as right-click](#altclick-as-right-click). `true` by default |
+| `keyboardRemaps` | Shortcuts that send other keys, see [Shortcuts](#shortcuts) |
 | `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
 | `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
 | `gHelperEnableGpuWhileSteamOpen` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |

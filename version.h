@@ -1,3 +1,3 @@
 // Win-Helper's version: used by the exe's version info (app.rc) and the tray menu.
-#define APP_VERSION_NUM 1,89,0,0
-#define APP_VERSION_STR "1.89"
+#define APP_VERSION_NUM 1,90,0,0
+#define APP_VERSION_STR "1.90"
