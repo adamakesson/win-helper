@@ -347,7 +347,7 @@ in the file. It has a section for every feature, in the same order as the file, 
 Three-finger drag has an **Enabled** item; while it's off, the rest of its section is
 hidden. The explanations above the settings in the file are the same
 as the menu items' tooltips. Hover over an item for a moment to see what it does, and
-**About** at the top opens this page.
+**About**, under the app name, opens this page.
 
 A second tray icon, the **audio icon** (headphones), shows while Nothing/CMF earphones are
 connected or the Sennheiser BTD 700 is plugged in. Its menu holds what you switch on the

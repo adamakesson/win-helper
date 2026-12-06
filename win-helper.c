@@ -1595,8 +1595,8 @@ static void showTrayMenu(void) {
 
   // The menu: the settings (what settings.yaml holds, in its order, every section always),
   // then the rest. The devices' controls are in the audio icon's menu.
-  AppendMenuW(menu, MF_STRING, ID_ABOUT, L"About");
   addHeader(menu, title);
+  AppendMenuW(menu, MF_STRING, ID_ABOUT, L"About");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   addHeader(settings, L"General");
   addToggle(settings, ID_STARTUP, gRunAtStartup, L"Run at startup");
