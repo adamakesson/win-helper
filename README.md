@@ -15,7 +15,7 @@ Small Windows background app with a set of tweaks for a Windows computer:
 
 - **Three-finger drag** on Precision Touchpads: put three fingers down and move to drag
   windows or select text, as if holding the left button.
-- **Keyboard**: the Windows keys act as Ctrl, Alt+click is a right-click, and shortcuts
+- **Keyboard**: the Windows keys act as Ctrl, Alt+click is a right-click, and key remaps
   that send other keys, which you can change in the settings file (see [Keyboard](#keyboard)).
 - **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on (on the power
   brick) and games run in turbo (see [G-Helper](#g-helper)).
@@ -60,8 +60,8 @@ and contains none of its code.
 ## Keyboard
 
 Keyboard has three parts: the Windows keys as Ctrl, Alt+click as right-click, and
-shortcuts. The first two are switched on and off in the tray menu (**Keyboard** section);
-the shortcuts are a list in the settings file.
+key remaps. The first two are switched on and off in the tray menu (**Keyboard** section);
+the key remaps are a list in the settings file.
 
 ### Windows keys as Ctrl
 
@@ -81,9 +81,9 @@ started with Alt held is a right-button drag. `keyboardAltClickAsRightClick: fal
 icon → **Alt+click as right-click**) turns this part off. (Ctrl+click, and
 Win+click, which is Ctrl+click, stay as they are.)
 
-### Shortcuts
+### Key remaps
 
-Shortcuts that send other keys instead. These are the defaults:
+Key combinations that send other keys instead. These are the defaults:
 
 | Keys | Result |
 |---|---|
@@ -98,7 +98,7 @@ those modifiers held, the way AutoHotkey hotkeys do: Ctrl+D doesn't fire for Ctr
 Modifiers that aren't part of the keys sent are released for that moment, so Ctrl+D sends
 a plain Delete.
 
-#### Changing them
+### Custom key remaps
 
 The remaps are the `keyboardRemaps` part of the [settings file](#settings), one indented line
 each, `keys you press: keys sent instead`:
@@ -400,7 +400,7 @@ always be copied back from there.
 | `threeFingerDrag` | Three-finger drag on or off. `true` by default |
 | `keyboardWindowsKeysAsCtrl` | Both Windows keys act as Ctrl, and left Alt+W as the Windows key, see [Windows keys as Ctrl](#windows-keys-as-ctrl). `true` by default |
 | `keyboardAltClickAsRightClick` | Alt+click as a right-click, and a three-finger drag started with Alt as a right-button drag, see [Alt+click as right-click](#altclick-as-right-click). `true` by default |
-| `keyboardRemaps` | Shortcuts that send other keys, see [Shortcuts](#shortcuts) |
+| `keyboardRemaps` | Key remaps that send other keys, see [Key remaps](#key-remaps) |
 | `keyboardBacklightOffOnFullscreenVideoPlayback` | Keyboard backlight off while a video plays in fullscreen (ASUS laptops), see [Fullscreen videos](#fullscreen-videos). `true` by default |
 | `keyboardBacklightOffForGamepadGames` | Keyboard backlight off while a Steam game is in front and a gamepad is connected (ASUS laptops), see [Gamepad games](#gamepad-games). `true` by default |
 | `gHelperEnableGpuWhileSteamOpen` | While G-Helper is running, an open Steam window turns the GPU on (on the power brick), see [G-Helper](#g-helper). `true` by default |
@@ -421,7 +421,7 @@ Tray icon → **Start debug mode**, reproduce the problem, then press **Esc** (o
 **Finish debug mode**): a `Win-Helper debug log <date>.txt` appears on the desktop. While debug
 mode is on, Esc only finishes it and isn't passed on to apps. It starts with the app's state
 (Windows version, touchpad details, learned speed curve) followed by events: drags,
-filtered touchpad artefacts, cursor lag, learning, remapped shortcuts and clicks, and
+filtered touchpad artefacts, cursor lag, learning, key remaps and clicks, and
 Steam windows, games, gamepads, G-Helper mode switches and the keyboard backlight.
 It never records what you type. Logging costs nothing while off.
 

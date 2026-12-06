@@ -1498,7 +1498,7 @@ static const char *tipText(UINT id) {
     case ID_BTDGAMING: return "Gaming mode (low latency) while a Steam game is running, so sound keeps up with the picture. High quality again when it ends.";
     case ID_CMF_WARN: return "A notification when the left or right earbud (or the headphones) drop to 10% or below.";
     case ID_CMF_GAMELAG: return "Low lag mode while a Steam game is running, so sound keeps up better with the picture. Off again when it ends.";
-    case ID_SETTINGS: return "Open settings.yaml, which also has the keyboard shortcuts and the modes for Steam games. Changes apply when you save.";
+    case ID_SETTINGS: return "Open settings.yaml, which also has the key remaps and the modes for Steam games. Changes apply when you save.";
     case ID_UPDATE: return "Check GitHub for a newer version of Win-Helper, or install the one that was found.";
     case ID_DEBUG: return "Log what Win-Helper does. When you finish (or press Esc), the log is saved to your desktop.";
     case ID_QUIT: return "Close Win-Helper until you start it again.";
@@ -4817,7 +4817,7 @@ static char kHelpBtdGames[640];
 static char kHelpAltClick[640];
 static char kHelpWinCtrl[640];
 static const char kHelpRemaps[] =
-  "# Shortcuts that send other keys. One indented line per remap:\n"
+  "# Key remaps: key combinations that send other keys. One indented line per remap:\n"
   "#   the keys you press   modifiers joined with +, then one key, like Ctrl+Shift+7.\n"
   "#   the keys sent        the same way, like Delete or Win+Shift+S.\n"
   "# Like:\n"
