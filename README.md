@@ -286,7 +286,7 @@ sennheiserBtd700GamingModeForSteamGames: true
 
 While Nothing or CMF earbuds or headphones are connected to the computer (CMF Buds, Buds Pro,
 Buds 2, Nothing Ear, CMF and Nothing headphones, ...), the audio icon's
-menu (see [Tray icons](#tray-icons)) has a **Nothing/CMF earphones** section for them, with the
+menu (see [Connected device tray icons](#connected-device-tray-icons)) has a **Nothing/CMF earphones** section for them, with the
 device's name under the header:
 
 - **Battery:** left, right and case for earbuds (L, R, C), with "(charging)" where they charge; one
@@ -312,13 +312,13 @@ app uses. The protocol details come from the open-source projects
 Buds 2. Another app that keeps the same channel open (such as Attune) can keep Win-Helper
 from connecting.
 
-## Tray icons
+## Connected device tray icons
 
 Besides Win-Helper's own icon, two more show in the tray while their devices are there.
 Windows 11 puts a new tray icon in the hidden overflow area (the ^ arrow) at first: drag it
 onto the taskbar to keep it visible.
 
-### Audio
+### Earphones
 
 The **audio icon** (headphones) shows while Nothing/CMF earphones are
 connected or the Sennheiser BTD 700 is plugged in. Its menu holds what you switch on the
