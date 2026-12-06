@@ -5656,7 +5656,7 @@ static HICON makeAudioIcon(int level) {
   }
   DWORD *px = calloc((size_t)size * size, sizeof *px);  // BGRA, top row first
   if (!px) return NULL;
-  // The headphones exactly as in the plain icon.
+  // The headphones as in the plain icon, 1 pixel higher (an empty row above the dots).
   HICON plain = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(res), IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
   ICONINFO ii;
   if (plain && GetIconInfo(plain, &ii)) {
@@ -5670,6 +5670,8 @@ static HICON makeAudioIcon(int level) {
     HDC dc = GetDC(NULL);
     GetDIBits(dc, ii.hbmColor, 0, size, px, &bi, DIB_RGB_COLORS);
     ReleaseDC(NULL, dc);
+    memmove(px, px + size, (size_t)size * (size - 1) * sizeof *px);  // up one row
+    memset(px + (size_t)size * (size - 1), 0, size * sizeof *px);
     DeleteObject(ii.hbmColor);
     DeleteObject(ii.hbmMask);
   }
@@ -5688,8 +5690,9 @@ static HICON makeAudioIcon(int level) {
     if (any) break;
     last--;
   }
-  int d = size - 1 - last;
+  int d = size - 2 - last;  // the free rows, less one between
   if (d < 1) d = 1;
+  while (d > 1 && 5 * d + 4 * (d / 2 > 1 ? d / 2 : 1) > size - 2) d--;  // five across, within the width
   int gap = d / 2 > 1 ? d / 2 : 1, total = 5 * d + 4 * gap, x0 = (size - total) / 2;
   int full = level / 20, rest = level - full * 20;
   for (int i = 0; i < 5; i++) {
