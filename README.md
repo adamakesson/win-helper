@@ -51,6 +51,14 @@ Small Windows background app with a set of tweaks for a Windows computer:
   second. None of this limits how fast you can drag.
 - Tray icon → **Three-finger drag** → **Enabled** turns it on or off (`threeFingerDrag` in
   the settings file). The learned pointer speeds are kept while it's off.
+- **Windows' touchpad settings:** three-finger drag needs Windows' own three-finger swipes
+  and taps set to **Nothing**, and **Tap twice and drag to multi-select** turned off. When
+  Win-Helper starts with three-finger drag on, and whenever you turn it on, it checks these
+  and, if one is in the way, asks whether to change them. Afterwards it checks again; if a
+  setting is still in the way (or you said no), a notification says what to change, and
+  clicking it opens Settings → Bluetooth & devices → Touchpad. **Don't ask again** in the
+  question (or tray icon → **Check Windows' touchpad settings**,
+  `threeFingerDragCheckTouchpadSettings`) turns the check off.
 
 **Credit:** Win-Helper's three-finger drag is inspired by
 [ThreeFingerDragOnWindows](https://github.com/ClementGre/ThreeFingerDragOnWindows) by
@@ -362,22 +370,20 @@ filtered touchpad artefacts, cursor lag, learning, key remaps and left-clicks, a
 Steam windows, games, gamepads, G-Helper mode switches and the keyboard backlight.
 It never records what you type. Logging costs nothing while off.
 
-## Setup
+## Install
 
-1. In **Settings → Bluetooth & devices → Touchpad**, set three-finger swipes and taps to
-   **Nothing**, and turn off **Tap twice and drag to multi-select**.
-2. Run `win-helper.exe` from wherever you downloaded it and accept the UAC prompt. Win-Helper
-   copies itself to `C:\Program Files\Win-Helper` (where only admins can replace it, which
-   matters since it can run with admin rights), sets itself up to start at login with admin
-   rights (tray icon → **Run at startup** and **Run as administrator**), adds a **Win-Helper** Start menu shortcut, and starts.
-   A notification confirms it's running.
+Run `win-helper.exe` from wherever you downloaded it and accept the UAC prompt. Win-Helper
+copies itself to `C:\Program Files\Win-Helper` (where only admins can replace it, which
+matters since it can run with admin rights), sets itself up to start at login with admin
+rights (tray icon → **Run at startup** and **Run as administrator**), adds a **Win-Helper**
+Start menu shortcut, and starts. A notification confirms it's running.
 
 If you decline the UAC prompt, Win-Helper runs from where it is, without admin rights, and
 doesn't ask again; tray icon → **Run as administrator** installs it later.
 
 Built for Windows 10/11 with a Precision Touchpad.
 
-## Updating
+## Update
 
 With `checkForUpdatesOnStart` on (the default), Win-Helper looks for updates shortly after it
 starts and offers a new version in a notification. Or check yourself any time: tray icon →
@@ -405,7 +411,7 @@ icons back.
 (Running `"C:\Program Files\Win-Helper\win-helper.exe" --uninstall` does the same. Copies
 installed before 1.18 show up in Installed apps once they've updated to 1.18.)
 
-## Building
+## Build
 
 Cross-compiled from Linux with MinGW-w64 (`gcc-mingw-w64-x86-64`):
 
