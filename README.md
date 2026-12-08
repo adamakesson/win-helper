@@ -24,10 +24,10 @@ Small Windows background app with a set of tweaks for a Windows computer:
 - **Plex**: Bluetooth audio that stays in sync after pausing, library scans as soon as
   files are added, and a dark title bar and a custom icon for the Plex app (see
   [Plex](#plex)).
-- **Sennheiser BTD 700**: the Bluetooth dongle switches to gaming mode during Steam
+- **Sennheiser BTD 700**: the Bluetooth dongle switches to gaming mode in Steam
   games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 - **Nothing/CMF earphones**: battery levels, noise cancellation and low lag mode for Nothing
-  and CMF earphones from a tray icon of their own, and low lag mode during Steam games
+  and CMF earphones from a tray icon of their own, and low lag mode in Steam games
   (see [Nothing/CMF earphones](#nothingcmf-earphones)).
 - **Gamepad**: a tray icon with the battery of a wireless Xbox controller (see
   [Gamepad](#gamepad)).
@@ -190,13 +190,13 @@ G-Helper's modes:
   `g-helper-game-modes.yaml` (below). When it ends, the mode you had before comes back.
 - **Per-game modes are learned:** switch G-Helper to another mode while a game is running,
   and that mode is remembered for the game (in `g-helper-game-modes.yaml`) and used from then on.
-  `gHelperRememberModesForSteamGames: false` (tray: **Remember mode for Steam games**) stops that;
+  `gHelperRememberModesOfSteamGames: false` (tray: **Remember mode of Steam games**) stops that;
   the modes already in the file are still used.
 
 ```yaml
 gHelperEnableGpuWhileSteamOpen: true
 gHelperChangeModesForSteamGames: true
-gHelperRememberModesForSteamGames: true
+gHelperRememberModesOfSteamGames: true
 ```
 
 The games' modes are in a file of their own, `%APPDATA%\Win-Helper\g-helper-game-modes.yaml`
@@ -290,10 +290,10 @@ dongle starts in high quality mode whenever it gets power. Win-Helper switches i
 the game ends.
 
 ```yaml
-sennheiserBtd700GamingModeForSteamGames: true
+sennheiserBtd700GamingModeInSteamGames: true
 ```
 
-- `sennheiserBtd700GamingModeForSteamGames`: `true` for gaming mode while a Steam game runs,
+- `sennheiserBtd700GamingModeInSteamGames`: `true` for gaming mode while a Steam game runs,
   `false` to leave the mode alone.
 - If you change the mode with the dongle's button, Win-Helper leaves it until the next
   game starts or ends. Without the dongle, these settings do nothing.
@@ -317,7 +317,7 @@ name as its header, then:
 
 In the main tray menu and the settings file:
 
-- **Low lag mode during Steam games** (`nothingEarphonesLowLagForSteamGames`, on by default): low
+- **Low lag mode in Steam games** (`nothingEarphonesLowLagInSteamGames`, on by default): low
   lag mode turns on when a Steam game starts and off again when it ends. If you turn it
   off during a game, it stays off until the game ends.
 
@@ -350,7 +350,7 @@ stored: noise cancellation and low lag mode (see [Nothing/CMF earphones](#nothin
 The icon has 5 battery dots under the headphones for the lower earbud's level (or the
 earphones' single level): each dot is 20%, and the last one shows at half strength when it stands for
 10% or less. The whole icon turns yellow at 20% or less, red at 10% or less. Its tooltip
-shows the device's name and battery levels. With the icon turned off, low lag mode during
+shows the device's name and battery levels. With the icon turned off, low lag mode in
 Steam games still works.
 
 ### Gamepad

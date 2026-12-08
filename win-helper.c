@@ -1782,7 +1782,7 @@ static void showTrayMenu(void) {
     addHeader(settings, L"G-Helper");
     addToggle(settings, ID_STEAM_GPU, gSteamGpu, L"Enable GPU while Steam is open");
     addToggle(settings, ID_STEAM, gSteamModes, L"Change modes for Steam games");
-    addToggle(settings, ID_STEAM_LEARN, gSteamLearn, L"Remember mode for Steam games");
+    addToggle(settings, ID_STEAM_LEARN, gSteamLearn, L"Remember mode of Steam games");
     AppendMenuW(settings, MF_STRING, ID_EDIT_MODES, L"Edit game modes");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
@@ -1796,12 +1796,12 @@ static void showTrayMenu(void) {
   }
   {  // always: it can be set before the dongle is plugged in
     addHeader(settings, L"Sennheiser BTD 700");
-    addToggle(settings, ID_BTDGAMING, gBtdGaming, L"Gaming mode for Steam games");
+    addToggle(settings, ID_BTDGAMING, gBtdGaming, L"Gaming mode in Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {
     addHeader(settings, L"Nothing/CMF earphones");
-    addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
+    addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode in Steam games");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {
@@ -1859,12 +1859,12 @@ static void showTrayMenu(void) {
   if (cmd == ID_PLEXAUDIO) { gPlexAudio = !gPlexAudio; settingsSetBool("plexKeepAudioOpenWhilePaused", gPlexAudio); mpvUpdate(); }
   if (cmd == ID_PLEXSCAN) { gPlexScan = !gPlexScan; settingsSetBool("plexScanOnFileChanges", gPlexScan); plexUpdate(); }
   if (cmd == ID_STEAM_GPU) { gSteamGpu = !gSteamGpu; settingsSetBool("gHelperEnableGpuWhileSteamOpen", gSteamGpu); steamUpdate(); }
-  if (cmd == ID_STEAM_LEARN) { gSteamLearn = !gSteamLearn; settingsSetBool("gHelperRememberModesForSteamGames", gSteamLearn); }
+  if (cmd == ID_STEAM_LEARN) { gSteamLearn = !gSteamLearn; settingsSetBool("gHelperRememberModesOfSteamGames", gSteamLearn); }
   if (cmd == ID_STEAM) { gSteamModes = !gSteamModes; settingsSetBool("gHelperChangeModesForSteamGames", gSteamModes); steamUpdate(); }
-  if (cmd == ID_BTDGAMING) { gBtdGaming = !gBtdGaming; settingsSetBool("sennheiserBtd700GamingModeForSteamGames", gBtdGaming); btdApply(false); }
+  if (cmd == ID_BTDGAMING) { gBtdGaming = !gBtdGaming; settingsSetBool("sennheiserBtd700GamingModeInSteamGames", gBtdGaming); btdApply(false); }
   if (cmd == ID_CMF_GAMELAG) {
     gCmfGameLag = !gCmfGameLag;
-    settingsSetBool("nothingEarphonesLowLagForSteamGames", gCmfGameLag);
+    settingsSetBool("nothingEarphonesLowLagInSteamGames", gCmfGameLag);
     cmfGameUpdate();
   }
   if (cmd == ID_TRAY_AUDIO) { gTrayAudio = !gTrayAudio; settingsSetBool("deviceTrayIconsAudioDevice", gTrayAudio); audioTrayUpdate(); }
@@ -2680,7 +2680,7 @@ static void iconsUpdate(void) {
 #define MAX_GAME_MODES 64
 static bool gSteamModes = true;                 // settings.yaml: gHelperChangeModesForSteamGames (performance modes)
 static bool gSteamGpu = true;                   // settings.yaml: gHelperEnableGpuWhileSteamOpen
-static bool gSteamLearn = true;                 // settings.yaml: gHelperRememberModesForSteamGames
+static bool gSteamLearn = true;                 // settings.yaml: gHelperRememberModesOfSteamGames
 static char gGameNames[MAX_GAME_MODES][128];    // settings.yaml: gHelperSteamGameModes (name or app ID)
 static int gGameModes[MAX_GAME_MODES];          // G-Helper mode for each
 static int gGameModeCount;
@@ -3581,7 +3581,7 @@ static void gamepadUpdate(void) {
 #define BTD_CONNECTION_LE 2
 static const char *const kBtdModes[3] = { "highQuality", "gaming", "broadcast" };
 
-static bool gBtdGaming = true;                        // settings.yaml: sennheiserBtd700GamingModeForSteamGames
+static bool gBtdGaming = true;                        // settings.yaml: sennheiserBtd700GamingModeInSteamGames
 static HANDLE gBtdWake;
 static volatile LONG gBtdWanted = -1;                 // the mode to set (-1: nothing to do, -2: keep the mode)
 static bool gBtdGameSet;                              // gaming mode was set here for a game
@@ -4721,8 +4721,9 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       st->found |= FOUND_OBSOLETE;
     } else if (!strcmp(key, "btd700Connection")) {  // up to 1.61: the dongle chooses by itself
       st->found |= FOUND_OBSOLETE;
-    } else if (!strcmp(key, "sennheiserBtd700GamingModeForSteamGames") || !strcmp(key, "btd700GamingModeForSteamGames")) {
-      if (key[0] == 'b') st->found |= FOUND_OBSOLETE;  // its name up to 1.69: rewritten with the new one
+    } else if (!strcmp(key, "sennheiserBtd700GamingModeInSteamGames") || !strcmp(key, "sennheiserBtd700GamingModeForSteamGames") ||
+               !strcmp(key, "btd700GamingModeForSteamGames")) {
+      if (strcmp(key, "sennheiserBtd700GamingModeInSteamGames")) st->found |= FOUND_OBSOLETE;  // its names up to 1.104
       if (!yamlBool(value, &st->btdGaming)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_BTD_GAMING;
     } else if (!strcmp(key, "keyboardBacklightOffForGamepadGames") || !strcmp(key, "turnKeyboardBacklightOffForGamepadGames")) {
@@ -4753,9 +4754,9 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       st->found |= audio ? FOUND_TRAY_AUDIO : FOUND_TRAY_PAD;
     } else if (!strcmp(key, "appIconsFolder")) {  // up to 1.49: replaced by built-in icons
       st->found |= FOUND_OBSOLETE;
-    } else if (!strcmp(key, "plexAppIcon") || !strcmp(key, "nothingEarphonesLowLagForSteamGames") ||
-               !strcmp(key, "cmfBudsLowLagForSteamGames")) {
-      if (key[0] == 'c') st->found |= FOUND_OBSOLETE;  // its name in 1.50-1.73: rewritten with the new one
+    } else if (!strcmp(key, "plexAppIcon") || !strcmp(key, "nothingEarphonesLowLagInSteamGames") ||
+               !strcmp(key, "nothingEarphonesLowLagForSteamGames") || !strcmp(key, "cmfBudsLowLagForSteamGames")) {
+      if (key[0] == 'c' || strstr(key, "ForSteam")) st->found |= FOUND_OBSOLETE;  // its names up to 1.104
       bool *flag = key[0] == 'p' ? &st->plexIcon : &st->cmfGameLag;
       if (!yamlBool(value, flag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= key[0] == 'p' ? FOUND_PLEX_ICON : FOUND_CMF_LAG;
@@ -4763,8 +4764,9 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       if (key[0] == 's') st->found |= FOUND_OBSOLETE;
       if (!yamlBool(value, &st->steamGpu)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_STEAM_GPU;
-    } else if (!strcmp(key, "gHelperRememberModesForSteamGames") || !strcmp(key, "steamRemembersGHelperModes")) {
-      if (key[0] == 's') st->found |= FOUND_OBSOLETE;
+    } else if (!strcmp(key, "gHelperRememberModesOfSteamGames") || !strcmp(key, "gHelperRememberModesForSteamGames") ||
+               !strcmp(key, "steamRemembersGHelperModes")) {
+      if (strcmp(key, "gHelperRememberModesOfSteamGames")) st->found |= FOUND_OBSOLETE;  // its names up to 1.104
       if (!yamlBool(value, &st->steamLearn)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_STEAM_LEARN;
     } else if (!strcmp(key, "keyboardAltLeftClickAsRightClick") || !strcmp(key, "keyboardAltClickAsRightClick") ||
@@ -4918,7 +4920,7 @@ static char kHelpSteamLearn[640];
 static const char kHelpGameModes[] =  // g-helper-game-modes.yaml
   "# Win-Helper: G-Helper performance modes for specific Steam games (while\n"
   "# gHelperChangeModesForSteamGames is true in settings.yaml). Win-Helper fills this in by\n"
-  "# itself (see gHelperRememberModesForSteamGames), and you can edit it. Changes apply as soon\n"
+  "# itself (see gHelperRememberModesOfSteamGames), and you can edit it. Changes apply as soon\n"
   "# as you save. One line per game:\n"
   "#   the game   its name in Steam (in quotes if it contains a :), or its Steam app ID.\n"
   "#              The debug log shows both when a game starts.\n"
@@ -5079,15 +5081,15 @@ static void settingsWrite(void) {
           kSecRemaps, kHelpWinCtrl, gWinAsCtrl ? "true" : "false", kHelpAltClick, gAltClick ? "true" : "false");
   fprintf(f, "%s%skeyboardBacklightOffOnFullscreenVideoPlayback: %s\n\n%skeyboardBacklightOffForGamepadGames: %s\n\n",
           kSecBacklight, kHelpVideo, gVideoBacklight ? "true" : "false", kHelpGamepad, gGamepadBacklight ? "true" : "false");
-  fprintf(f, "%s%sgHelperEnableGpuWhileSteamOpen: %s\n\n%sgHelperChangeModesForSteamGames: %s\n\n%sgHelperRememberModesForSteamGames: %s\n",
+  fprintf(f, "%s%sgHelperEnableGpuWhileSteamOpen: %s\n\n%sgHelperChangeModesForSteamGames: %s\n\n%sgHelperRememberModesOfSteamGames: %s\n",
           kSecSteam, kHelpSteamGpu, gSteamGpu ? "true" : "false", kHelpSteam, gSteamModes ? "true" : "false", kHelpSteamLearn,
           gSteamLearn ? "true" : "false");
   fprintf(f, "\n%s%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n\n%splexDarkBarColor: %s\n\n%splexAppIcon: %s\n",
           kSecPlex, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false", kHelpPlexColor,
           plexDarkBar() ? "true" : "false", kHelpPlexIcon, gPlexIcon ? "true" : "false");
-  fprintf(f, "\n%s%s%ssennheiserBtd700GamingModeForSteamGames: %s\n", kSecBtd, kHelpBtdMode, kHelpBtdGames,
+  fprintf(f, "\n%s%s%ssennheiserBtd700GamingModeInSteamGames: %s\n", kSecBtd, kHelpBtdMode, kHelpBtdGames,
           gBtdGaming ? "true" : "false");
-  fprintf(f, "\n%s%snothingEarphonesLowLagForSteamGames: %s\n", kSecCmf, kHelpCmfLag, gCmfGameLag ? "true" : "false");
+  fprintf(f, "\n%s%snothingEarphonesLowLagInSteamGames: %s\n", kSecCmf, kHelpCmfLag, gCmfGameLag ? "true" : "false");
   fprintf(f, "\n%s%sdeviceTrayIconsAudioDevice: %s\n\n%sdeviceTrayIconsGamepad: %s\n", kSecTray, kHelpTrayAudio,
           gTrayAudio ? "true" : "false", kHelpTrayPad, gTrayPad ? "true" : "false");
   settingsCloseWrite(f, path, tmp);
@@ -5889,7 +5891,7 @@ static void cleanUpdateDownloads(void) {
 // While one is connected to this PC (found by its name: "CMF ...", "Nothing ...", or the
 // older "Ear (...)"), a thread of its own keeps it open: battery levels for the tray menu,
 // its tooltip and its icon, and the noise cancellation and low lag mode
-// items (shown only once the device has reported them). "nothingEarphonesLowLagForSteamGames"
+// items (shown only once the device has reported them). "nothingEarphonesLowLagInSteamGames"
 // turns low lag mode on during Steam games.
 // The protocol, as worked out by others (ear-web, ear-tray, cmfpc): frames
 //   55 60 01 | command (2, LE) | payload length (2, LE) | operation ID | payload | CRC-16/MODBUS (2, LE)
@@ -5899,7 +5901,7 @@ static void cleanUpdateDownloads(void) {
 // uses WinRT's StreamSocket, as ear-tray does: the service name is built from the two
 // Bluetooth addresses and the UUID.
 
-static bool gCmfGameLag = true;  // settings.yaml: nothingEarphonesLowLagForSteamGames
+static bool gCmfGameLag = true;  // settings.yaml: nothingEarphonesLowLagInSteamGames
 
 typedef struct {
   bool connected;
