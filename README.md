@@ -378,12 +378,18 @@ It never records what you type. Logging costs nothing while off.
 
 Run `win-helper.exe` from wherever you downloaded it and accept the UAC prompt. Win-Helper
 copies itself to `C:\Program Files\Win-Helper` (where only admins can replace it, which
-matters since it can run with admin rights), sets itself up to start at login with admin
-rights (tray icon → **Run at startup** and **Run as administrator**), adds a **Win-Helper**
-Start menu shortcut, and starts. A notification confirms it's running.
+matters since it runs with admin rights), sets itself up to start at login with admin
+rights and without a prompt (tray icon → **Run at startup**), adds a **Win-Helper** Start
+menu shortcut, and starts. A notification confirms it's running.
+
+Win-Helper needs admin rights because Windows doesn't let a program without them see or
+send keys and clicks while a program with admin rights (Task Manager, an admin terminal,
+an installer) is in front: key remaps, Alt+left-click and three-finger drag wouldn't work
+there.
 
 If you decline the UAC prompt, Win-Helper runs from where it is, without admin rights, and
-doesn't ask again; tray icon → **Run as administrator** installs it later.
+doesn't ask again; tray icon → **Run as administrator** (shown only then) asks again and
+installs it.
 
 Built for Windows 10/11 with a Precision Touchpad.
 

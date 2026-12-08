@@ -43,8 +43,6 @@
 // Settings file: %APPDATA%\Win-Helper\settings.yaml (tray menu > Edit settings), created
 // with the defaults, picked up as soon as it is saved:
 //   "runAtStartup": true                start Win-Helper when you log in
-//   "runAsAdministrator": true          run with admin rights (so it also works in admin
-//                                       windows) via a scheduled task, without prompts
 //   "checkForUpdatesOnStart": true      shortly after starting, check GitHub for a newer
 //                                       version and offer it in a notification
 //
@@ -214,6 +212,9 @@ static void debugLog(const char *fmt, ...);
 static void debugStart(void);
 static void debugFinish(void);
 static void listEdit(bool remaps);
+static bool isElevated(void);
+static void setInstallDeclined(bool declined);
+static void applyStartup(void);
 static void settingsLoad(bool userEdit);
 static void settingsWrite(void);
 static void settingsSetBool(const char *name, bool value);
@@ -289,7 +290,7 @@ static int gSettingsSig[3];
 static double gDragSpeed;
 static double gSettleUntilMs;
 static bool gRunAtStartup = true;  // settings.yaml: runAtStartup
-static bool gRunAsAdmin = true;    // settings.yaml: runAsAdministrator
+static bool gRunAsAdmin = true;    // false once the admin prompt was declined (install-declined)
 static bool gCheckUpdates = true;  // settings.yaml: checkForUpdatesOnStart
 static int gLastScan = -1;
 static bool gVelValid, gHolding;
@@ -1479,7 +1480,7 @@ static const char *tipText(UINT id) {
   switch (id) {
     case ID_ABOUT: return "Open Win-Helper's readme on GitHub.";
     case ID_STARTUP: return "Start Win-Helper when you sign in to Windows.";
-    case ID_ADMIN: return "Run with admin rights, so remaps and three-finger drag also work in apps that run as administrator. Asks for permission once.";
+    case ID_ADMIN: return "Win-Helper is running without admin rights, so remaps and three-finger drag don't work in apps that run as administrator. This asks for admin rights once.";
     case ID_AUTOUPDATE: return "Shortly after Win-Helper starts, check GitHub for a newer version and offer to install it.";
     case ID_DRAG: return "On Precision Touchpads: put three fingers down and move to drag, as if holding the left button.";
     case ID_TP_OPEN: return "Open Windows' touchpad settings (Settings > Bluetooth & devices > Touchpad).";
@@ -1753,7 +1754,7 @@ static void showTrayMenu(void) {
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   addHeader(settings, L"General");
   addToggle(settings, ID_STARTUP, gRunAtStartup, L"Run at startup");
-  addToggle(settings, ID_ADMIN, gRunAsAdmin, L"Run as administrator");
+  if (!isElevated()) AppendMenuW(settings, MF_STRING, ID_ADMIN, L"Run as administrator");  // (the admin prompt was declined)
   addToggle(settings, ID_AUTOUPDATE, gCheckUpdates, L"Check for updates on start");
   AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   {  // every section always shows, so anything can be set before it's there
@@ -1824,7 +1825,11 @@ static void showTrayMenu(void) {
   if (cmd == ID_ABOUT) launchAsUser(L"https://github.com/adamakesson/win-helper#readme");  // (the browser without admin rights)
   if (cmd == ID_RELEARN) { curveClear(); curveSave(); }
   if (cmd == ID_STARTUP) toggleSetting(&gRunAtStartup);
-  if (cmd == ID_ADMIN) toggleSetting(&gRunAsAdmin);
+  if (cmd == ID_ADMIN) {  // after a declined admin prompt: ask again
+    setInstallDeclined(false);
+    gRunAsAdmin = true;
+    applyStartup();
+  }
   if (cmd == ID_AUTOUPDATE) {
     gCheckUpdates = !gCheckUpdates;
     settingsSetBool("checkForUpdatesOnStart", gCheckUpdates);
@@ -2138,6 +2143,7 @@ static int configureTask(const wchar_t *user) {
   wchar_t target[MAX_PATH], targetDir[MAX_PATH];
   if (!installedPath(target, targetDir)) return 1;
   settingsLoad(false);
+  gRunAsAdmin = !installDeclined();
   return gRunAsAdmin ? registerTask(target, targetDir, gRunAtStartup, user) : deleteTask();
 }
 
@@ -2254,7 +2260,8 @@ static void switchInstance(bool toTask, const wchar_t *exe) {
   quit();
 }
 
-// Makes Windows match runAtStartup / runAsAdministrator, then makes sure this instance
+// Makes Windows match runAtStartup (with admin rights, unless the admin prompt was declined),
+// then makes sure this instance
 // runs the way they say (switching to an admin or a non-admin instance if needed).
 static void applyStartup(void) {
   wchar_t exe[MAX_PATH], dir[MAX_PATH], target[MAX_PATH], targetDir[MAX_PATH];
@@ -2269,10 +2276,10 @@ static void applyStartup(void) {
       int code = installed ? configureViaUac() : installViaUac();  // admin copies live in Program Files
       if (code == -1) {  // UAC prompt declined
         gRunAsAdmin = false;
-        settingsSetBool("runAsAdministrator", false);
+        setInstallDeclined(true);
         setRunEntry(gRunAtStartup ? exe : NULL);
-        trayNotify(L"Run as administrator is off",
-                   L"The admin prompt was declined, so Win-Helper runs without admin rights. Turn it back on in the tray menu.");
+        trayNotify(L"Win-Helper runs without admin rights",
+                   L"The admin prompt was declined. Tray icon > Run as administrator asks again.");
         return;
       }
       if (code != 0) {
@@ -2286,21 +2293,16 @@ static void applyStartup(void) {
     setRunEntry(gRunAtStartup ? exe : NULL);
     if (taskExists()) {
       int code = configureViaUac();  // removes the task
-      if (code != 0 && taskExists()) {
-        gRunAsAdmin = true;
-        settingsSetBool("runAsAdministrator", true);
-        trayNotify(L"Run as administrator is still on", L"The admin task couldn't be removed without admin rights.");
-        return;
-      }
+      if (code != 0 && taskExists()) return;  // (it couldn't be removed without admin rights: it stays)
     }
     setTaskMarker(NULL, false);
     if (isElevated()) switchInstance(false, exe);
   }
 }
 
-static void toggleSetting(bool *value) {
+static void toggleSetting(bool *value) {  // runAtStartup
   *value = !*value;
-  settingsSetBool(value == &gRunAtStartup ? "runAtStartup" : "runAsAdministrator", *value);
+  settingsSetBool("runAtStartup", *value);
   applyStartup();
 }
 
@@ -4441,7 +4443,7 @@ static void logState(void) {
   for (int b = 0; b < LEARN_BINS; b++)
     if (gBinMm[b] > 0)
       LOG("  %6.1f mm/s: %6.2f px/mm from %.0f mm of movement\n", binSpeed(b), gBinPx[b] / gBinMm[b], gBinMm[b]);
-  LOG("settings: runAtStartup %d, runAsAdministrator %d\n", gRunAtStartup, gRunAsAdmin);
+  LOG("settings: runAtStartup %d, admin %d\n", gRunAtStartup, gRunAsAdmin);
   AcquireSRWLockShared(&gRemapLock);
   for (int i = 0; i < gRemapCount; i++)
     LOG("  remap %s -> %s\n", gRemaps[i].fromText, gRemaps[i].toText);
@@ -4498,7 +4500,6 @@ static void debugFinish(void) {
 // ---------------------------------------------------------------- settings file
 
 #define FOUND_STARTUP 1
-#define FOUND_ADMIN   2
 #define FOUND_REMAPS  8
 #define FOUND_UPDATES 16
 #define FOUND_TRAY_AUDIO 32
@@ -4520,13 +4521,13 @@ static void debugFinish(void) {
 #define FOUND_STEAM_LEARN 268435456
 #define FOUND_ALT_CLICK 536870912
 #define FOUND_ALL     (FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
-                       FOUND_STARTUP | FOUND_ADMIN | FOUND_UPDATES |  FOUND_TBCOLORS | \
+                       FOUND_STARTUP | FOUND_UPDATES |  FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
                        FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO | FOUND_TRAY_AUDIO | FOUND_TRAY_PAD)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
 typedef struct {
-  bool runAtStartup, runAsAdmin, checkUpdates;
+  bool runAtStartup, checkUpdates;
   char remapLines[16384];  // keyboardRemaps' lines from settings.yaml (up to 1.94), for key-remaps.yaml
   char tbApps[MAX_TB_APPS][64];
   COLORREF tbColors[MAX_TB_APPS];
@@ -4805,10 +4806,12 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     } else if (!strcmp(key, "checkForUpdatesOnStart")) {
       if (!yamlBool(value, &st->checkUpdates)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_UPDATES;
-    } else if (!strcmp(key, "runAtStartup") || !strcmp(key, "runAsAdministrator")) {
-      bool *flag = !strcmp(key, "runAtStartup") ? &st->runAtStartup : &st->runAsAdmin;
+    } else if (!strcmp(key, "runAsAdministrator")) {  // up to 1.103: always, unless the admin prompt is declined
+      st->found |= FOUND_OBSOLETE;
+    } else if (!strcmp(key, "runAtStartup")) {
+      bool *flag = &st->runAtStartup;
       if (!yamlBool(value, flag)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
-      st->found |= flag == &st->runAtStartup ? FOUND_STARTUP : FOUND_ADMIN;
+      st->found |= FOUND_STARTUP;
     } else if (!strcmp(key, "threeFingerDragJumpThreshold")) {
       st->found |= FOUND_OBSOLETE;  // up to 1.88: jumps are now always held back
     } else {
@@ -4905,7 +4908,6 @@ static const char kHelpTop[] =
   "# Win-Helper settings. Changes apply as soon as you save this file. If something in it\n"
   "# is wrong, a notification says what, and the rest still applies.\n";
 static char kHelpStartup[640];
-static char kHelpAdmin[640];
 static char kHelpUpdates[640];
 static char kHelpDrag[640];
 static char kHelpSteamGpu[640];
@@ -4960,7 +4962,6 @@ static const char kHelpRemaps[] =  // key-remaps.yaml
 
 static void helpInit(void) {
   helpFromTip(kHelpStartup, ID_STARTUP);
-  helpFromTip(kHelpAdmin, ID_ADMIN);
   helpFromTip(kHelpUpdates, ID_AUTOUPDATE);
   helpFromTip(kHelpDrag, ID_DRAG);
   helpFromTip(kHelpSteamGpu, ID_STEAM_GPU);
@@ -5070,8 +5071,8 @@ static void settingsWrite(void) {
   settingsBackup(path);
   FILE *f = settingsOpenWrite(path, tmp);
   if (!f) return;
-  fprintf(f, "%s\n%s%srunAtStartup: %s\n\n%srunAsAdministrator: %s\n\n%scheckForUpdatesOnStart: %s\n\n", kHelpTop,
-          kSecGeneral, kHelpStartup, gRunAtStartup ? "true" : "false", kHelpAdmin, gRunAsAdmin ? "true" : "false",
+  fprintf(f, "%s\n%s%srunAtStartup: %s\n\n%scheckForUpdatesOnStart: %s\n\n", kHelpTop,
+          kSecGeneral, kHelpStartup, gRunAtStartup ? "true" : "false",
           kHelpUpdates, gCheckUpdates ? "true" : "false");
   fprintf(f, "%s%stouchpadThreeFingerDrag: %s\n\n", kSecDrag, kHelpDrag, gThreeFingerDrag ? "true" : "false");
   fprintf(f, "%s%skeyboardWindowsKeysAsCtrl: %s\n\n%skeyboardAltLeftClickAsRightClick: %s\n\n",
@@ -5166,9 +5167,8 @@ static void settingsSetGameMode(const char *game, int mode) {
 // Applies parsed settings. userEdit: the user saved the file, so confirm the changes.
 static void settingsApply(Settings *st, bool userEdit) {
   // Defaults for what the file leaves out.
-  bool startupChanged = st->runAtStartup != gRunAtStartup || st->runAsAdmin != gRunAsAdmin;
+  bool startupChanged = st->runAtStartup != gRunAtStartup;
   gRunAtStartup = st->runAtStartup;
-  gRunAsAdmin = st->runAsAdmin;
   gCheckUpdates = st->checkUpdates;
   gWinAsCtrl = st->winAsCtrl;
   gAltClick = st->altClick;
@@ -5222,7 +5222,7 @@ static void settingsApply(Settings *st, bool userEdit) {
   bool btdChanged = st->btdGaming != gBtdGaming;
   gBtdGaming = st->btdGaming;
   if (btdChanged && gBtdPresent) btdApply(false);
-  LOG("settings: runAtStartup %d, runAsAdministrator %d, checkForUpdatesOnStart %d, "
+  LOG("settings: runAtStartup %d, admin %d, checkForUpdatesOnStart %d, "
       "%d title bar colors, keyboardWindowsKeysAsCtrl %d\n",
       gRunAtStartup, gRunAsAdmin, gCheckUpdates, gTbAppCount, gWinAsCtrl);
   // From an older version: add missing settings (and the explanation), drop removed ones.
@@ -5236,7 +5236,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = true;
+  st->runAtStartup = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = true;
   st->tbAppCount = 1;  // plexDarkBarColor: true
   snprintf(st->tbApps[0], 64, "Plex.exe");
   st->tbColors[0] = PLEX_DARK_BAR;
@@ -5245,7 +5245,7 @@ static void settingsDefaults(Settings *st) {
 
 // Are all of this version's explanations in the file? (Its own comments may be anywhere.)
 static bool settingsDocsCurrent(const char *text) {
-  static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpAdmin, kHelpUpdates, kHelpDrag, kHelpPlexColor,
+  static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpUpdates, kHelpDrag, kHelpPlexColor,
                                        kHelpPlexAudio, kHelpPlexScan,
                                        kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpVideo, kHelpGamepad, kHelpBtdMode,
                                        kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kSecGeneral, kSecDrag,
@@ -6865,6 +6865,7 @@ static int run(void) {
 
   gQuitMsg = RegisterWindowMessageW(L"Win-HelperQuit");
   settingsLoad(false);
+  gRunAsAdmin = !installDeclined();  // with admin rights, unless that prompt was declined
 
   // Started from anywhere but Program Files (a download, a fresh build): install or update.
   if (!isElevated() && !isInstalledCopy() && !installDeclined()) {
@@ -6876,7 +6877,6 @@ static int run(void) {
     } else if (result == -1) {  // UAC declined: run from here, without admin rights, and don't ask again
       setInstallDeclined(true);
       gRunAsAdmin = false;
-      settingsSetBool("runAsAdministrator", false);
     } else {
       MessageBoxW(NULL, L"Win-Helper couldn't be installed in Program Files.\n\n"
                         L"If it is running, quit it from its tray icon, then run this again.",
