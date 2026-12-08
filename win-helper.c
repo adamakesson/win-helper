@@ -182,7 +182,6 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define ID_CMF_ANC 150   // noise cancellation
 #define ID_CMF_LAG 155
 #define ID_CMF_GAMELAG 156
-#define ID_CMF_WARN 157
 #define ID_CMF_LAST 157
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Win-Helper"
 #define WM_UPDATE_RESULT (WM_APP + 5)
@@ -1442,7 +1441,6 @@ static bool gBtdPresent;  // (defined with the BTD 700 code)
 static bool gSteamModes, gSteamGpu, gSteamLearn, gVideoBacklight, gGamepadBacklight, gBtdGaming, gPlexAudio;
 static volatile bool gPlexScan, gPlexIcon;
 static bool gCmfGameLag;
-static bool gCmfWarn;
 static bool gTrayAudio = true;  // settings.yaml: deviceTrayIconsAudioDevice
 static bool gTrayPad = true;    // settings.yaml: deviceTrayIconsGamepad
 static void audioTrayUpdate(void);
@@ -1498,7 +1496,6 @@ static const char *tipText(UINT id) {
     case ID_PLEXDARK: return "The Plex app gets a dark gray title bar instead of its light one. Windows 11 only.";
     case ID_PLEXICON: return "The Plex app's windows and shortcuts get Win-Helper's Plex icon.";
     case ID_BTDGAMING: return "Gaming mode (low latency) while a Steam game is running, so sound keeps up with the picture. High quality again when it ends.";
-    case ID_CMF_WARN: return "A notification when the earphones' battery (or either earbud's) drops to 10% or below.";
     case ID_TRAY_AUDIO: return "A tray icon with the battery and controls of connected Nothing/CMF earphones.";
     case ID_TRAY_PAD: return "A tray icon with the battery of a connected wireless Xbox controller.";
     case ID_CMF_GAMELAG: return "Low lag mode while a Steam game is running, so sound keeps up better with the picture. Off again when it ends.";
@@ -1804,7 +1801,6 @@ static void showTrayMenu(void) {
   {
     addHeader(settings, L"Nothing/CMF earphones");
     addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode during Steam games");
-    addToggle(settings, ID_CMF_WARN, gCmfWarn, L"Low battery warning");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {
@@ -1866,7 +1862,6 @@ static void showTrayMenu(void) {
     settingsSetBool("nothingEarphonesLowLagForSteamGames", gCmfGameLag);
     cmfGameUpdate();
   }
-  if (cmd == ID_CMF_WARN) { gCmfWarn = !gCmfWarn; settingsSetBool("nothingEarphonesLowBatteryWarning", gCmfWarn); }
   if (cmd == ID_TRAY_AUDIO) { gTrayAudio = !gTrayAudio; settingsSetBool("deviceTrayIconsAudioDevice", gTrayAudio); audioTrayUpdate(); }
   if (cmd == ID_TRAY_PAD) { gTrayPad = !gTrayPad; settingsSetBool("deviceTrayIconsGamepad", gTrayPad); padCheck(); }
   if (cmd == ID_EDIT_REMAPS) listEdit(true);
@@ -4522,10 +4517,9 @@ static void debugFinish(void) {
 #define FOUND_PLEX_ICON 16777216
 #define FOUND_STEAM_GPU 33554432
 #define FOUND_CMF_LAG 67108864
-#define FOUND_CMF_WARN 134217728
 #define FOUND_STEAM_LEARN 268435456
 #define FOUND_ALT_CLICK 536870912
-#define FOUND_ALL     (FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_CMF_WARN | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
+#define FOUND_ALL     (FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
                        FOUND_STARTUP | FOUND_ADMIN | FOUND_UPDATES |  FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
                        FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO | FOUND_TRAY_AUDIO | FOUND_TRAY_PAD)
@@ -4539,7 +4533,6 @@ typedef struct {
   int tbAppCount;
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
   bool shortcuts, winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag, trayAudio, trayPad;
-  bool cmfWarn;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
   int gameModeCount;
@@ -4779,19 +4772,7 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       if (!yamlBool(value, &st->altClick)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_ALT_CLICK;
     } else if (!strcmp(key, "nothingEarphonesLowBatteryWarning") || !strcmp(key, "cmfBudsLowBatteryWarning")) {
-      if (key[0] == 'c') st->found |= FOUND_OBSOLETE;
-      bool on;
-      char *end;
-      long v = strtol(value, &end, 10);
-      if (end != value && !*end && v >= 0 && v <= 100) {  // a percentage, up to 1.88: rewritten as true/false
-        on = v > 0;
-        st->found |= FOUND_OBSOLETE;
-      } else if (!yamlBool(value, &on)) {
-        snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo);
-        return false;
-      }
-      st->cmfWarn = on;
-      st->found |= FOUND_CMF_WARN;
+      st->found |= FOUND_OBSOLETE;  // up to 1.102: no low battery warning any more
     } else if (!strcmp(key, "plexDarkBarColor")) {
       bool dark;
       if (!yamlBool(value, &dark)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
@@ -4946,7 +4927,6 @@ static const char kHelpGameModes[] =  // g-helper-game-modes.yaml
   "\n";
 static char kHelpPlexIcon[640];
 static char kHelpCmfLag[640];
-static char kHelpCmfWarn[640];
 static char kHelpPlexColor[640];
 static char kHelpPlexAudio[640];
 static char kHelpPlexScan[640];
@@ -4990,7 +4970,6 @@ static void helpInit(void) {
   helpFromTip(kHelpGamepad, ID_GAMEPAD);
   helpFromTip(kHelpPlexIcon, ID_PLEXICON);
   helpFromTip(kHelpCmfLag, ID_CMF_GAMELAG);
-  helpFromTip(kHelpCmfWarn, ID_CMF_WARN);
   helpFromTip(kHelpPlexColor, ID_PLEXDARK);
   helpFromTip(kHelpPlexAudio, ID_PLEXAUDIO);
   helpFromTip(kHelpPlexScan, ID_PLEXSCAN);
@@ -5107,8 +5086,7 @@ static void settingsWrite(void) {
           plexDarkBar() ? "true" : "false", kHelpPlexIcon, gPlexIcon ? "true" : "false");
   fprintf(f, "\n%s%s%ssennheiserBtd700GamingModeForSteamGames: %s\n", kSecBtd, kHelpBtdMode, kHelpBtdGames,
           gBtdGaming ? "true" : "false");
-  fprintf(f, "\n%s%snothingEarphonesLowLagForSteamGames: %s\n\n%snothingEarphonesLowBatteryWarning: %s\n", kSecCmf, kHelpCmfLag,
-          gCmfGameLag ? "true" : "false", kHelpCmfWarn, gCmfWarn ? "true" : "false");
+  fprintf(f, "\n%s%snothingEarphonesLowLagForSteamGames: %s\n", kSecCmf, kHelpCmfLag, gCmfGameLag ? "true" : "false");
   fprintf(f, "\n%s%sdeviceTrayIconsAudioDevice: %s\n\n%sdeviceTrayIconsGamepad: %s\n", kSecTray, kHelpTrayAudio,
           gTrayAudio ? "true" : "false", kHelpTrayPad, gTrayPad ? "true" : "false");
   settingsCloseWrite(f, path, tmp);
@@ -5209,7 +5187,6 @@ static void settingsApply(Settings *st, bool userEdit) {
     gPlexIcon = st->plexIcon;
     iconsUpdate();
   }
-  gCmfWarn = st->cmfWarn;
   if (st->trayAudio != gTrayAudio || st->trayPad != gTrayPad) {
     gTrayAudio = st->trayAudio;
     gTrayPad = st->trayPad;
@@ -5260,7 +5237,6 @@ static void settingsApply(Settings *st, bool userEdit) {
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
   st->runAtStartup = st->runAsAdmin = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = true;
-  st->cmfWarn = true;  // for anything the file leaves out
   st->tbAppCount = 1;  // plexDarkBarColor: true
   snprintf(st->tbApps[0], 64, "Plex.exe");
   st->tbColors[0] = PLEX_DARK_BAR;
@@ -5274,7 +5250,7 @@ static bool settingsDocsCurrent(const char *text) {
                                        kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpVideo, kHelpGamepad, kHelpBtdMode,
                                        kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecSteam, kSecBacklight, kSecBtd,
-                                       kSecCmf, kHelpCmfLag, kHelpCmfWarn, kSecTray, kHelpTrayAudio, kHelpTrayPad };
+                                       kSecCmf, kHelpCmfLag, kSecTray, kHelpTrayAudio, kHelpTrayPad };
   static char plain[65536];  // without the \r an editor may have added
   size_t o = 0;
   for (const char *c = text; *c && o < sizeof plain - 1; c++)
@@ -5912,7 +5888,7 @@ static void cleanUpdateDownloads(void) {
 // (RFCOMM) service, UUID aeac4a03-dff5-498f-843a-34487cf133eb, used by the Nothing X app.
 // While one is connected to this PC (found by its name: "CMF ...", "Nothing ...", or the
 // older "Ear (...)"), a thread of its own keeps it open: battery levels for the tray menu,
-// its tooltip and the low battery warning, and the noise cancellation and low lag mode
+// its tooltip and its icon, and the noise cancellation and low lag mode
 // items (shown only once the device has reported them). "nothingEarphonesLowLagForSteamGames"
 // turns low lag mode on during Steam games.
 // The protocol, as worked out by others (ear-web, ear-tray, cmfpc): frames
@@ -5924,7 +5900,6 @@ static void cleanUpdateDownloads(void) {
 // Bluetooth addresses and the UUID.
 
 static bool gCmfGameLag = true;  // settings.yaml: nothingEarphonesLowLagForSteamGames
-#define CMF_WARN_AT 10           // %: the low battery warning (settings.yaml: nothingEarphonesLowBatteryWarning)
 
 typedef struct {
   bool connected;
@@ -5944,7 +5919,6 @@ static HANDLE gCmfWake;  // devices changed, or something to send
 static BYTE gCmfQueue[CMF_QUEUE][32];
 static int gCmfQueueLen[CMF_QUEUE], gCmfQueueCount;
 static bool gCmfLagByUs, gCmfLagUserOff;  // low lag turned on here for a game; turned off by hand during it
-static bool gCmfWarned[3];                // the low battery warning was shown (left, right, single)
 
 static CmfState cmfState(void) {
   AcquireSRWLockShared(&gCmfLock);
@@ -6211,16 +6185,6 @@ static void audioTrayRefreshIcon(void) {  // the taskbar's theme changed (the ga
   padTrayUpdate();
 }
 
-static void audioNotify(const wchar_t *title, const wchar_t *text) {  // from the audio icon if shown
-  if (!gAudioShown) { trayNotify(title, text); return; }
-  gAudioNid.uFlags |= NIF_INFO;
-  wcsncpy(gAudioNid.szInfoTitle, title, 63);
-  wcsncpy(gAudioNid.szInfo, text, 255);
-  gAudioNid.dwInfoFlags = NIIF_INFO;
-  Shell_NotifyIconW(NIM_MODIFY, &gAudioNid);
-  gAudioNid.uFlags &= ~NIF_INFO;
-}
-
 static void audioTrayRemove(void) {
   if (gAudioShown) Shell_NotifyIconW(NIM_DELETE, &gAudioNid);
   gAudioShown = false;
@@ -6373,26 +6337,9 @@ static void showPadMenu(void) {
   DestroyMenu(menu);
 }
 
-// The buds reported something (WM_CMF_CHANGED): tooltip, low battery warning, low lag.
+// The buds reported something (WM_CMF_CHANGED): tooltip and icon, low lag.
 static void cmfChanged(void) {
-  CmfState s = cmfState();
   audioTrayUpdate();
-  const int levels[3] = { s.left, s.right, s.single };
-  const bool charging[3] = { s.leftCharging, s.rightCharging, s.singleCharging };
-  static const wchar_t *const sides[3] = { L"The left earbud", L"The right earbud", L"The battery" };
-  for (int i = 0; i < 3 && s.connected; i++) {
-    if (levels[i] < 0) continue;
-    if (charging[i] || levels[i] > CMF_WARN_AT) { gCmfWarned[i] = false; continue; }
-    if (gCmfWarn && !gCmfWarned[i]) {
-      gCmfWarned[i] = true;
-      wchar_t msg[128];
-      _snwprintf(msg, 128, L"%ls is at %d%%.", sides[i], levels[i]);
-      wchar_t title[96];
-      _snwprintf(title, 96, L"%ls: battery low", s.name);
-      audioNotify(title, msg);
-      LOG("CMF Buds: %ls at %d%%: warned\n", sides[i], levels[i]);
-    }
-  }
   cmfGameUpdate();
 }
 

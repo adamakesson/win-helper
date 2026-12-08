@@ -27,8 +27,7 @@ Small Windows background app with a set of tweaks for a Windows computer:
 - **Sennheiser BTD 700**: the Bluetooth dongle switches to gaming mode during Steam
   games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 - **Nothing/CMF earphones**: battery levels, noise cancellation and low lag mode for Nothing
-  and CMF earphones from a tray icon of their own, low lag mode during Steam games, and a
-  low battery warning
+  and CMF earphones from a tray icon of their own, and low lag mode during Steam games
   (see [Nothing/CMF earphones](#nothingcmf-earphones)).
 - **Gamepad**: a tray icon with the battery of a wireless Xbox controller (see
   [Gamepad](#gamepad)).
@@ -321,9 +320,6 @@ In the main tray menu and the settings file:
 - **Low lag mode during Steam games** (`nothingEarphonesLowLagForSteamGames`, on by default): low
   lag mode turns on when a Steam game starts and off again when it ends. If you turn it
   off during a game, it stays off until the game ends.
-- **Low battery warning** (`nothingEarphonesLowBatteryWarning`, on by default): a
-  notification when the earphones' battery (or either earbud's) drops to 10% or below, once until it has
-  been charged above that again.
 
 Noise cancellation and low lag mode only show once the device has reported them, so a
 model without them doesn't get them. The menu always shows what the device reports,
@@ -355,7 +351,7 @@ The icon has 5 battery dots under the headphones for the lower earbud's level (o
 earphones' single level): each dot is 20%, and the last one shows at half strength when it stands for
 10% or less. The whole icon turns yellow at 20% or less, red at 10% or less. Its tooltip
 shows the device's name and battery levels. With the icon turned off, low lag mode during
-Steam games and the low battery warning (from Win-Helper's main icon) still work.
+Steam games still works.
 
 ### Gamepad
 
