@@ -31,6 +31,8 @@ Small Windows background app with a set of tweaks for a Windows computer:
   (see [Nothing/CMF earphones](#nothingcmf-earphones)).
 - **Gamepad**: a tray icon with the battery of a wireless Xbox controller (see
   [Gamepad](#gamepad)).
+- **WiFi**: a lost WiFi card is found again by scanning for hardware changes, like Device
+  Manager's button (see [WiFi](#wifi)).
 
 ## Touchpad
 
@@ -363,6 +365,23 @@ yellow at 20% or less, red at 10% or less). Its tooltip and menu show the contro
 and level. The level is the percentage Windows shows in Settings > Bluetooth & devices; if
 Windows has none, the controller's own rough level (full, medium, low or empty) is used. It
 is checked when devices change and once a minute.
+
+## WiFi
+
+Some computers lose their WiFi card when they're moved or flexed (usually a slightly loose
+card or antenna cable): it disappears from Windows, or stays but won't connect, until
+**Scan for hardware changes** in Device Manager. Win-Helper does that scan for you
+(`wifiRescanWhenLost`, on by default; tray icon → **Rescan hardware when WiFi is lost**):
+
+- **The card disappears:** after 5 seconds it scans, and again after 10, 20 and 30 seconds
+  if needed. A notification says when it's back, or that a restart is needed.
+- **WiFi drops and doesn't reconnect** within 30 seconds (with WiFi on): it scans, and once
+  more a minute later. Since that also happens out of range, you're only told if the scan
+  got WiFi connected again.
+
+It does nothing while WiFi or the card is turned off, or in the first 30 seconds after
+Win-Helper starts or the computer wakes up. A card that keeps dropping is worth having
+looked at.
 
 ## Debug mode
 

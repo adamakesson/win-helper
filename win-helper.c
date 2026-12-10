@@ -80,6 +80,9 @@
 #include <dwmapi.h>
 #include <commctrl.h>
 #include <tlhelp32.h>
+#include <wlanapi.h>
+#include <cfgmgr32.h>
+#include <devguid.h>
 #include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
@@ -139,6 +142,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define TIMER_APPBAR 11
 #define TIMER_GHELPER_UP 12
 #define TIMER_BTD_WAKE 13
+#define TIMER_WIFI 20         // every 5 seconds: is the WiFi card there, and connected?
 #define TIMER_TP_CHECK 18     // check Windows' touchpad settings (three-finger drag turned on)
 #define TIMER_TP_VERIFY 19    // read them back after changing them
 #define TIMER_MENU_TIP 17     // a tray menu item has been hovered long enough for its tooltip
@@ -176,6 +180,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define ID_TRAY_AUDIO 134
 #define ID_TRAY_PAD 135
 #define ID_TP_OPEN 137
+#define ID_WIFI 138
 #define ID_CMF_FIRST 150
 #define ID_CMF_ANC 150   // noise cancellation
 #define ID_CMF_LAG 155
@@ -1483,6 +1488,7 @@ static const char *tipText(UINT id) {
     case ID_ADMIN: return "Win-Helper is running without admin rights, so remaps and three-finger drag don't work in apps that run as administrator. This asks for admin rights once.";
     case ID_AUTOUPDATE: return "Shortly after Win-Helper starts, check GitHub for a newer version and offer to install it.";
     case ID_DRAG: return "On Precision Touchpads: put three fingers down and move to drag, as if holding the left button.";
+    case ID_WIFI: return "When the WiFi card disappears, or WiFi doesn't reconnect after a drop, scan for hardware changes (like Device Manager's button) to get it back.";
     case ID_TP_OPEN: return "Open Windows' touchpad settings (Settings > Bluetooth & devices > Touchpad).";
     case ID_RELEARN: return "Forget the learned pointer speed and learn it again while you move one finger normally.";
     case ID_WINCTRL: return "Both Windows keys work as Ctrl, like Cmd on a Mac: Win+C copies, Win+V pastes. Left Alt+W gives you the Windows key.";
@@ -1734,6 +1740,164 @@ static void tpVerify(void) {
   else tpInstructions();
 }
 
+// ---------------------------------------------------------------- WiFi
+// Some computers lose their WiFi card when moved (a loose card or cable): it disappears from
+// Windows, or stays listed but won't connect, until "Scan for hardware changes" in Device
+// Manager. With wifiRescanWhenLost, Win-Helper does that scan itself:
+//  - the card is gone (no WiFi interface) for 5 seconds: scan, and again after 10, 20 and 30
+//    seconds if it's still gone. A notification says whether it came back.
+//  - it was connected, dropped, and hasn't reconnected within 30 seconds with WiFi on: scan
+//    (twice at most, a minute apart, until it's connected again). That's also what happens
+//    out of range, so a notification only comes if the scan got it connected.
+// Not while WiFi or the card is turned off, or just after starting or waking up.
+
+static bool gWifiOn = true;    // settings.yaml: wifiRescanWhenLost
+static HANDLE gWlan;           // the WLAN service
+static bool gWifiHad;          // this computer has a WiFi card
+static bool gWifiWasConnected; // connected since the last drop was dealt with
+static ULONGLONG gWifiQuietUntil;              // just started or woke up: give WiFi time
+static ULONGLONG gWifiLostAt, gWifiDropAt;     // the card gone / the connection dropped, since
+static ULONGLONG gWifiNextScan;
+static int gWifiLostScans, gWifiDropScans;
+static ULONGLONG gWifiDropScannedAt;           // the last scan for a drop (to say if it helped)
+
+static bool wifiName(const wchar_t *name) {
+  return StrStrIW(name, L"Wi-Fi") || StrStrIW(name, L"WiFi") || StrStrIW(name, L"Wireless") ||
+         StrStrIW(name, L"WLAN") || StrStrIW(name, L"802.11");
+}
+
+// The WiFi network adapters Windows knows (also ones not there right now). disabled: one is
+// turned off in Device Manager or Network Connections.
+static bool wifiAdapters(bool *disabled) {
+  *disabled = false;
+  HDEVINFO set = SetupDiGetClassDevsW(&GUID_DEVCLASS_NET, NULL, NULL, 0);
+  if (set == INVALID_HANDLE_VALUE) return false;
+  bool any = false;
+  SP_DEVINFO_DATA d = { .cbSize = sizeof d };
+  for (DWORD i = 0; SetupDiEnumDeviceInfo(set, i, &d); i++) {
+    wchar_t name[256];
+    if (!SetupDiGetDeviceRegistryPropertyW(set, &d, SPDRP_DEVICEDESC, NULL, (BYTE *)name, sizeof name, NULL)) continue;
+    if (!wifiName(name)) continue;
+    any = true;
+    ULONG status, problem;
+    if (CM_Get_DevNode_Status(&status, &problem, d.DevInst, 0) == CR_SUCCESS && (status & DN_HAS_PROBLEM) &&
+        problem == CM_PROB_DISABLED)
+      *disabled = true;
+  }
+  SetupDiDestroyDeviceInfoList(set);
+  return any;
+}
+
+// "Scan for hardware changes".
+static void wifiRescan(const char *why) {
+  DEVINST root;
+  CONFIGRET r = CM_Locate_DevNodeW(&root, NULL, CM_LOCATE_DEVNODE_NORMAL);
+  if (r == CR_SUCCESS) r = CM_Reenumerate_DevNode(root, 0);
+  LOG("WiFi: %s: scanning for hardware changes (%lu)\n", why, (unsigned long)r);
+}
+
+// The WiFi interfaces' state: -1 none, 0 not connected, 1 connected. radioOn: WiFi is on.
+static int wifiState(bool *radioOn) {
+  *radioOn = false;
+  if (!gWlan) {
+    DWORD version;
+    if (WlanOpenHandle(2, NULL, &version, &gWlan) != ERROR_SUCCESS) { gWlan = NULL; return -2; }  // no WLAN service (yet)
+  }
+  WLAN_INTERFACE_INFO_LIST *list = NULL;
+  if (WlanEnumInterfaces(gWlan, NULL, &list) != ERROR_SUCCESS) {
+    WlanCloseHandle(gWlan, NULL);
+    gWlan = NULL;
+    return -2;
+  }
+  int state = list->dwNumberOfItems ? 0 : -1;
+  for (DWORD i = 0; i < list->dwNumberOfItems; i++) {
+    WLAN_INTERFACE_INFO *info = &list->InterfaceInfo[i];
+    if (info->isState == wlan_interface_state_connected) state = 1;
+    WLAN_RADIO_STATE *radio = NULL;
+    DWORD size = 0;
+    if (WlanQueryInterface(gWlan, &info->InterfaceGuid, wlan_intf_opcode_radio_state, NULL, &size, (void **)&radio, NULL) ==
+        ERROR_SUCCESS && radio) {
+      for (DWORD k = 0; k < radio->dwNumberOfPhys; k++)
+        if (radio->PhyRadioState[k].dot11SoftwareRadioState == dot11_radio_state_on &&
+            radio->PhyRadioState[k].dot11HardwareRadioState == dot11_radio_state_on)
+          *radioOn = true;
+      WlanFreeMemory(radio);
+    } else {
+      *radioOn = true;  // (unknown: assume on)
+    }
+  }
+  WlanFreeMemory(list);
+  return state;
+}
+
+static void wifiCheck(void) {  // every 5 seconds, and when devices change
+  if (!gWifiOn) return;
+  ULONGLONG now = GetTickCount64();
+  bool radioOn;
+  int state = wifiState(&radioOn);
+  if (state == -2) return;  // the WLAN service isn't answering: nothing to go by
+  if (state >= 0) {
+    gWifiHad = true;
+    if (gWifiLostAt) {  // it was gone
+      LOG("WiFi: the card is back\n");
+      if (gWifiLostScans) trayNotify(L"WiFi", L"The WiFi card was lost. A hardware scan found it again.");
+      gWifiLostAt = 0;
+      gWifiLostScans = 0;
+    }
+  }
+  if (state == 1) {
+    if (gWifiDropScannedAt && now - gWifiDropScannedAt < 90000) {
+      LOG("WiFi: connected again after a hardware scan\n");
+      trayNotify(L"WiFi", L"WiFi stopped connecting. A hardware scan got it connected again.");
+    }
+    gWifiWasConnected = true;
+    gWifiDropAt = gWifiDropScannedAt = 0;
+    gWifiDropScans = 0;
+    return;
+  }
+  if (now < gWifiQuietUntil) return;
+  if (state == -1) {  // no WiFi interface
+    bool disabled;
+    if (!wifiAdapters(&disabled) && !gWifiHad) return;  // no WiFi card on this computer
+    gWifiHad = true;
+    if (disabled) { gWifiLostAt = 0; return; }  // turned off on purpose
+    if (!gWifiLostAt) { gWifiLostAt = now; gWifiNextScan = now + 5000; LOG("WiFi: the card is gone\n"); return; }
+    if (now < gWifiNextScan || gWifiLostScans >= 4) return;
+    wifiRescan("the card is gone");
+    gWifiLostScans++;
+    gWifiNextScan = now + 10000 * (ULONGLONG)gWifiLostScans;
+    if (gWifiLostScans == 4) LOG("WiFi: 4 scans; a last look in a while\n");
+    return;
+  }
+  // There, not connected.
+  if (!radioOn || !gWifiWasConnected) { gWifiDropAt = 0; return; }  // WiFi off, or never connected yet
+  if (!gWifiDropAt) { gWifiDropAt = now; gWifiNextScan = now + 30000; LOG("WiFi: disconnected\n"); return; }
+  if (now < gWifiNextScan) return;
+  if (gWifiDropScans >= 2) { gWifiWasConnected = false; gWifiDropAt = 0; return; }  // (out of range, probably)
+  wifiRescan("not reconnecting");
+  gWifiDropScans++;
+  gWifiDropScannedAt = now;
+  gWifiNextScan = now + 60000;
+}
+
+// Still gone after all the scans: say so, once (from the timer, after the last scan's wait).
+static void wifiLostCheck(void) {
+  if (gWifiOn && gWifiLostAt && gWifiLostScans >= 4 && GetTickCount64() >= gWifiNextScan) {
+    gWifiLostScans++;  // (5: said)
+    trayNotify(L"WiFi card lost", L"Hardware scans didn't bring the WiFi card back. Restarting the computer usually does.");
+  }
+}
+
+static void wifiStart(void) {  // starting, waking up, or turned on
+  gWifiQuietUntil = GetTickCount64() + 30000;
+  gWifiLostAt = gWifiDropAt = gWifiDropScannedAt = 0;
+  gWifiLostScans = gWifiDropScans = 0;
+  if (gWnd) {
+    if (gWifiOn) SetTimer(gWnd, TIMER_WIFI, 5000, NULL);
+    else KillTimer(gWnd, TIMER_WIFI);
+  }
+}
+
 static void showTrayMenu(void) {
   POINT p;
   GetCursorPos(&p);
@@ -1810,6 +1974,11 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_TRAY_PAD, gTrayPad, L"Gamepad");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
+  {
+    addHeader(settings, L"WiFi");
+    addToggle(settings, ID_WIFI, gWifiOn, L"Rescan hardware when WiFi is lost");
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+  }
   AppendMenuW(menu, MF_STRING | (gUpdateBusy ? MF_GRAYED : 0), ID_UPDATE,
               gPendingTag[0] ? install : gUpdateBusy ? L"Checking for updates..." : L"Check for updates");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -1868,6 +2037,7 @@ static void showTrayMenu(void) {
     cmfGameUpdate();
   }
   if (cmd == ID_TRAY_AUDIO) { gTrayAudio = !gTrayAudio; settingsSetBool("deviceTrayIconsAudioDevice", gTrayAudio); audioTrayUpdate(); }
+  if (cmd == ID_WIFI) { gWifiOn = !gWifiOn; settingsSetBool("wifiRescanWhenLost", gWifiOn); wifiStart(); }
   if (cmd == ID_TRAY_PAD) { gTrayPad = !gTrayPad; settingsSetBool("deviceTrayIconsGamepad", gTrayPad); padCheck(); }
   if (cmd == ID_EDIT_REMAPS) listEdit(true);
   if (cmd == ID_EDIT_MODES) listEdit(false);
@@ -4500,6 +4670,7 @@ static void debugFinish(void) {
 // ---------------------------------------------------------------- settings file
 
 #define FOUND_STARTUP 1
+#define FOUND_WIFI    2
 #define FOUND_REMAPS  8
 #define FOUND_UPDATES 16
 #define FOUND_TRAY_AUDIO 32
@@ -4520,7 +4691,7 @@ static void debugFinish(void) {
 #define FOUND_CMF_LAG 67108864
 #define FOUND_STEAM_LEARN 268435456
 #define FOUND_ALT_CLICK 536870912
-#define FOUND_ALL     (FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
+#define FOUND_ALL     (FOUND_WIFI | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
                        FOUND_STARTUP | FOUND_UPDATES |  FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
                        FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO | FOUND_TRAY_AUDIO | FOUND_TRAY_PAD)
@@ -4533,7 +4704,7 @@ typedef struct {
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
   bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
-  bool shortcuts, winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag, trayAudio, trayPad;
+  bool shortcuts, wifi, winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag, trayAudio, trayPad;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
   int gameModeCount;
@@ -4745,6 +4916,9 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     } else if (!strcmp(key, "balancedModeGames")) {  // 1.33: converted to gHelperSteamGameModes
       st->found |= FOUND_GAMEMODES | FOUND_OBSOLETE;
       inBalanced = !*value;
+    } else if (!strcmp(key, "wifiRescanWhenLost")) {
+      if (!yamlBool(value, &st->wifi)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_WIFI;
     } else if (!strcmp(key, "deviceTrayIconsAudioDevice") || !strcmp(key, "deviceTrayIconsGamepad")) {
       bool audio = key[15] == 'A';
       if (!yamlBool(value, audio ? &st->trayAudio : &st->trayPad)) {
@@ -4866,6 +5040,11 @@ static const char kSecCmf[] =
   "# Nothing/CMF earphones\n"
   "# ======================================================================================\n"
   "\n";
+static const char kSecWifi[] =
+  "# ======================================================================================\n"
+  "# WiFi\n"
+  "# ======================================================================================\n"
+  "\n";
 static const char kSecTray[] =
   "# ======================================================================================\n"
   "# Device tray icons\n"
@@ -4942,6 +5121,7 @@ static char kHelpAltClick[640];
 static char kHelpWinCtrl[640];
 static char kHelpTrayAudio[640];
 static char kHelpTrayPad[640];
+static char kHelpWifi[640];
 static const char kHelpRemaps[] =  // key-remaps.yaml
   "# Win-Helper key remaps: key combinations that send other keys. Changes apply as soon as\n"
   "# you save. One line per remap:\n"
@@ -4981,6 +5161,7 @@ static void helpInit(void) {
   helpFromTip(kHelpWinCtrl, ID_WINCTRL);
   helpFromTip(kHelpTrayAudio, ID_TRAY_AUDIO);
   helpFromTip(kHelpTrayPad, ID_TRAY_PAD);
+  helpFromTip(kHelpWifi, ID_WIFI);
 }
 
 // Writes a key or value, quoted only if YAML would otherwise misread it.
@@ -5092,6 +5273,7 @@ static void settingsWrite(void) {
   fprintf(f, "\n%s%snothingEarphonesLowLagInSteamGames: %s\n", kSecCmf, kHelpCmfLag, gCmfGameLag ? "true" : "false");
   fprintf(f, "\n%s%sdeviceTrayIconsAudioDevice: %s\n\n%sdeviceTrayIconsGamepad: %s\n", kSecTray, kHelpTrayAudio,
           gTrayAudio ? "true" : "false", kHelpTrayPad, gTrayPad ? "true" : "false");
+  fprintf(f, "\n%s%swifiRescanWhenLost: %s\n", kSecWifi, kHelpWifi, gWifiOn ? "true" : "false");
   settingsCloseWrite(f, path, tmp);
 }
 
@@ -5194,6 +5376,10 @@ static void settingsApply(Settings *st, bool userEdit) {
     gTrayPad = st->trayPad;
     if (gWnd) { audioTrayUpdate(); padCheck(); }
   }
+  if (st->wifi != gWifiOn) {
+    gWifiOn = st->wifi;
+    wifiStart();
+  }
   if (st->cmfGameLag != gCmfGameLag) {
     gCmfGameLag = st->cmfGameLag;
     if (gWnd) cmfGameUpdate();
@@ -5238,7 +5424,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = true;
+  st->runAtStartup = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = st->wifi = true;
   st->tbAppCount = 1;  // plexDarkBarColor: true
   snprintf(st->tbApps[0], 64, "Plex.exe");
   st->tbColors[0] = PLEX_DARK_BAR;
@@ -5252,7 +5438,7 @@ static bool settingsDocsCurrent(const char *text) {
                                        kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpVideo, kHelpGamepad, kHelpBtdMode,
                                        kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecSteam, kSecBacklight, kSecBtd,
-                                       kSecCmf, kHelpCmfLag, kSecTray, kHelpTrayAudio, kHelpTrayPad };
+                                       kSecCmf, kHelpCmfLag, kSecTray, kHelpTrayAudio, kHelpTrayPad, kSecWifi, kHelpWifi };
   static char plain[65536];  // without the \r an editor may have added
   size_t o = 0;
   for (const char *c = text; *c && o < sizeof plain - 1; c++)
@@ -6751,6 +6937,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); btdDevicesChanged(); return 0; }
       if (wp == TIMER_GAME_FRONT) { gamepadBacklightEvaluate(); return 0; }
       if (wp == TIMER_MENU_TIP) { menuTipShow(); return 0; }
+      if (wp == TIMER_WIFI) { wifiCheck(); wifiLostCheck(); return 0; }
       if (wp == TIMER_TP_CHECK) { tpCheck(); return 0; }
       if (wp == TIMER_TP_VERIFY) { tpVerify(); return 0; }
       if (wp == TIMER_PAD_BATTERY) { padCheck(); return 0; }
@@ -6784,10 +6971,11 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       // G-Helper sets the backlight again after these: turn it off again after it.
       if ((wp == PBT_APMPOWERSTATUSCHANGE || wp == PBT_APMRESUMEAUTOMATIC) && gBacklightOff)
         SetTimer(w, TIMER_BACKLIGHT, 2000, NULL);
-      if (wp == PBT_APMRESUMEAUTOMATIC) SetTimer(w, TIMER_BTD_WAKE, 3000, NULL);  // the dongle lost power while asleep
+      if (wp == PBT_APMRESUMEAUTOMATIC) SetTimer(w, TIMER_BTD_WAKE, 3000, NULL);
+      if (wp == PBT_APMRESUMEAUTOMATIC) wifiStart();  // give WiFi time to come back by itself  // the dongle lost power while asleep
       return TRUE;
     case WM_DEVICECHANGE:
-      if (wp == DBT_DEVNODES_CHANGED) { SetTimer(w, TIMER_GAMEPADS, 1000, NULL); cmfDevicesChanged(); }
+      if (wp == DBT_DEVNODES_CHANGED) { SetTimer(w, TIMER_GAMEPADS, 1000, NULL); cmfDevicesChanged(); wifiCheck(); }
       return TRUE;
     case WM_CMF_CHANGED:
       cmfChanged();
@@ -6957,6 +7145,7 @@ static int run(void) {
   gIcon = makeIcon();
   trayAdd();
   if (gThreeFingerDrag) tpCheckSoon();  // Windows' touchpad settings (see tpCheck)
+  wifiStart();
   cleanUpdateDownloads();
   if (gSettingsError[0]) { trayNotify(L"Win-Helper settings", gSettingsError); gSettingsError[0] = 0; }
   applyStartup();
