@@ -141,6 +141,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define TIMER_GAMEPADS 10
 #define TIMER_APPBAR 11
 #define TIMER_GHELPER_UP 12
+#define TIMER_STEAM_WIN 21    // log Steam's window again a moment after it was shown
 #define TIMER_WIFI 20         // every 5 seconds: is the WiFi card there, and connected?
 #define TIMER_TP_CHECK 18     // check Windows' touchpad settings (three-finger drag turned on)
 #define TIMER_TP_VERIFY 19    // read them back after changing them
@@ -4200,6 +4201,91 @@ static void windowWatchUpdate(void) {
   if (!fg && gFgHook) { UnhookWinEvent(gFgHook); gFgHook = NULL; }
 }
 
+// ---------------------------------------------------------------- Steam's maximized window
+// Steam's main window (steamwebhelper.exe), shown again from the tray while maximized, can
+// come back bigger than the screen; restoring and maximizing it fixes it. For now this only
+// logs what the window looks like (debug mode), to base the check on real numbers: when a
+// Steam window is shown or restored from minimized, a moment later, and whenever Steam's
+// windows move or change size (watched only for Steam's process).
+
+static HWINEVENTHOOK gSwShowHook, gSwMinHook, gSwLocHook;
+static DWORD gSwLocPid;     // the process whose window moves are watched
+static HWND gSwLater;       // a window to log again in a moment
+
+static bool swIsSteam(HWND w) {
+  wchar_t exe[64];
+  return w && GetAncestor(w, GA_ROOT) == w && windowExe(w, exe) && !_wcsicmp(exe, L"steamwebhelper.exe");
+}
+
+static void swLog(HWND w, const char *why) {
+  if (!gDebugOn || !IsWindow(w)) return;
+  wchar_t cls[96] = L"", title[96] = L"";
+  GetClassNameW(w, cls, 96);
+  GetWindowTextW(w, title, 96);
+  LONG style = GetWindowLongW(w, GWL_STYLE), ex = GetWindowLongW(w, GWL_EXSTYLE);
+  RECT r = { 0 }, frame = { 0 }, client = { 0 };
+  GetWindowRect(w, &r);
+  DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof frame);
+  GetClientRect(w, &client);
+  WINDOWPLACEMENT wp = { .length = sizeof wp };
+  GetWindowPlacement(w, &wp);
+  MONITORINFO mi = { .cbSize = sizeof mi };
+  GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi);
+  static char last[640];  // the same as last time: not again (window moves come in bursts)
+  char line[640];
+  snprintf(line, sizeof line,
+           "%p \"%ls\" class %ls owner %p style %08lX ex %08lX visible %d zoomed %d iconic %d show %u dpi %u\n"
+           "  window %ld,%ld-%ld,%ld (%ldx%ld)  frame %ld,%ld-%ld,%ld (%ldx%ld)  client %ldx%ld\n"
+           "  normal %ld,%ld-%ld,%ld  monitor %ld,%ld-%ld,%ld  work %ld,%ld-%ld,%ld\n",
+           (void *)w, title, cls, (void *)GetWindow(w, GW_OWNER), (unsigned long)style, (unsigned long)ex,
+           IsWindowVisible(w), IsZoomed(w), IsIconic(w), wp.showCmd, GetDpiForWindow(w),
+           r.left, r.top, r.right, r.bottom, r.right - r.left, r.bottom - r.top,
+           frame.left, frame.top, frame.right, frame.bottom, frame.right - frame.left, frame.bottom - frame.top,
+           client.right, client.bottom, wp.rcNormalPosition.left, wp.rcNormalPosition.top, wp.rcNormalPosition.right,
+           wp.rcNormalPosition.bottom, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom,
+           mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom);
+  if (!strcmp(line, last)) return;
+  snprintf(last, sizeof last, "%s", line);
+  LOG("Steam window (%s): %s", why, line);
+}
+
+static void CALLBACK swLocEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG child, DWORD thread, DWORD time) {
+  (void)h; (void)ev; (void)thread; (void)time;
+  if (!gDebugOn || obj != OBJID_WINDOW || child != CHILDID_SELF || !w || GetAncestor(w, GA_ROOT) != w || !IsWindowVisible(w)) return;
+  swLog(w, "moved or resized");
+}
+
+static void CALLBACK swEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG child, DWORD thread, DWORD time) {
+  (void)h; (void)thread; (void)time;
+  if (!gDebugOn || obj != OBJID_WINDOW || child != CHILDID_SELF || !swIsSteam(w)) return;
+  swLog(w, ev == EVENT_OBJECT_SHOW ? "shown" : "restored from minimized");
+  DWORD pid = 0;
+  GetWindowThreadProcessId(w, &pid);
+  if (pid != gSwLocPid) {  // watch this process's window moves (Steam restarts its processes now and then)
+    if (gSwLocHook) UnhookWinEvent(gSwLocHook);
+    gSwLocHook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, NULL, swLocEvent, pid, 0,
+                                 WINEVENT_OUTOFCONTEXT);
+    gSwLocPid = gSwLocHook ? pid : 0;
+  }
+  gSwLater = w;
+  SetTimer(gWnd, TIMER_STEAM_WIN, 1500, NULL);
+}
+
+static void swLater(void) {
+  KillTimer(gWnd, TIMER_STEAM_WIN);
+  if (gSwLater) swLog(gSwLater, "1.5 seconds later");
+  gSwLater = NULL;
+}
+
+static void swStart(void) {
+  if (!gSwShowHook)
+    gSwShowHook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, swEvent, 0, 0,
+                                  WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+  if (!gSwMinHook)
+    gSwMinHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZEEND, NULL, swEvent, 0, 0,
+                                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+}
+
 // After loading settings: watch for windows only if there are apps, and update the
 // windows already open.
 static void titleBarsUpdate(void) {
@@ -6726,6 +6812,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); return 0; }
       if (wp == TIMER_GAME_FRONT) { gamepadBacklightEvaluate(); return 0; }
       if (wp == TIMER_MENU_TIP) { menuTipShow(); return 0; }
+      if (wp == TIMER_STEAM_WIN) { swLater(); return 0; }
       if (wp == TIMER_WIFI) { wifiCheck(); wifiLostCheck(); return 0; }
       if (wp == TIMER_TP_CHECK) { tpCheck(); return 0; }
       if (wp == TIMER_TP_VERIFY) { tpVerify(); return 0; }
@@ -6927,6 +7014,7 @@ static int run(void) {
   trayAdd();
   if (gThreeFingerDrag) tpCheckSoon();  // Windows' touchpad settings (see tpCheck)
   wifiStart();
+  swStart();  // Steam's window (logged in debug mode)
   cleanUpdateDownloads();
   if (gSettingsError[0]) { trayNotify(L"Win-Helper settings", gSettingsError); gSettingsError[0] = 0; }
   applyStartup();
