@@ -24,8 +24,6 @@ Small Windows background app with a set of tweaks for a Windows computer:
 - **Plex**: Bluetooth audio that stays in sync after pausing, library scans as soon as
   files are added, and a dark title bar and a custom icon for the Plex app (see
   [Plex](#plex)).
-- **Sennheiser BTD 700**: the Bluetooth dongle switches to gaming mode in Steam
-  games (see [Sennheiser BTD 700](#sennheiser-btd-700)).
 - **Nothing/CMF earphones**: battery levels, noise cancellation and low lag mode for Nothing
   and CMF earphones from a tray icon of their own, and low lag mode in Steam games
   (see [Nothing/CMF earphones](#nothingcmf-earphones)).
@@ -283,25 +281,6 @@ taskbar pins, desktop) (`plexAppIcon`, on by default; tray icon →
 - When a Plex update puts its original shortcut back, Win-Helper changes it again.
 - Windows caches taskbar pin icons, so a pinned app can take a sign-out (or restarting
   Explorer) to show its new icon.
-
-## Sennheiser BTD 700
-
-The [Sennheiser BTD 700](https://www.sennheiser-hearing.com/products/btd-700) Bluetooth
-dongle starts in high quality mode whenever it gets power. Win-Helper switches it to
-**gaming mode** (low latency) while a Steam game is running, and back to high quality when
-the game ends.
-
-```yaml
-sennheiserBtd700GamingModeInSteamGames: true
-```
-
-- `sennheiserBtd700GamingModeInSteamGames`: `true` for gaming mode while a Steam game runs,
-  `false` to leave the mode alone.
-- If you change the mode with the dongle's button, Win-Helper leaves it until the next
-  game starts or ends. Without the dongle, these settings do nothing.
-- Win-Helper talks to the dongle the way Sennheiser's Dongle Control app does. The
-  protocol details come from [btd700ctl](https://github.com/sobalap/btd700ctl) by sobalap,
-  a Linux driver for the dongle; Win-Helper's code is its own.
 
 ## Nothing/CMF earphones
 

@@ -141,7 +141,6 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define TIMER_GAMEPADS 10
 #define TIMER_APPBAR 11
 #define TIMER_GHELPER_UP 12
-#define TIMER_BTD_WAKE 13
 #define TIMER_WIFI 20         // every 5 seconds: is the WiFi card there, and connected?
 #define TIMER_TP_CHECK 18     // check Windows' touchpad settings (three-finger drag turned on)
 #define TIMER_TP_VERIFY 19    // read them back after changing them
@@ -171,7 +170,6 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define ID_PLEXAUDIO 125
 #define ID_PLEXSCAN 126
 #define ID_STEAM 127
-#define ID_BTDGAMING 128
 #define ID_PLEXICON 129
 #define ID_STEAM_GPU 130
 #define ID_STEAM_LEARN 131
@@ -193,7 +191,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define WM_VIDEO_PLAYING (WM_APP + 9)  // from the media session thread: wParam playing, lParam the window
 #define WM_SEND_COMBO (WM_APP + 7)
 #define WM_CMF_CHANGED (WM_APP + 11)  // from the CMF Buds thread: their state changed
-#define WM_AUDIO_TRAY (WM_APP + 12)   // the audio icon (earphones, BTD 700) was clicked
+#define WM_AUDIO_TRAY (WM_APP + 12)   // the audio device icon was clicked
 #define WM_PAD_TRAY (WM_APP + 14)     // the gamepad icon was clicked
 #define WM_TP_ANSWER (WM_APP + 15)    // the touchpad settings question was answered: wParam the button
 #define WM_WATCH_UPDATE (WM_APP + 10)  // update the window notifications (not from inside one of them)  // to the remap thread: wParam key, lParam KM_* modifiers
@@ -225,7 +223,6 @@ static void settingsWrite(void);
 static void settingsSetBool(const char *name, bool value);
 static void quit(void);
 static void videoEvaluate(void);
-static void btdApply(bool full);
 static void gamepadBacklightEvaluate(void);
 static void videoQuit(void);
 static void updateCheck(bool silent);
@@ -1442,9 +1439,8 @@ static void quit(void) {
 }
 
 
-static bool gBtdPresent;  // (defined with the BTD 700 code)
 // Settings toggled from the tray menu (defined with their features further down).
-static bool gSteamModes, gSteamGpu, gSteamLearn, gVideoBacklight, gGamepadBacklight, gBtdGaming, gPlexAudio;
+static bool gSteamModes, gSteamGpu, gSteamLearn, gVideoBacklight, gGamepadBacklight, gPlexAudio;
 static volatile bool gPlexScan, gPlexIcon;
 static bool gCmfGameLag;
 static bool gTrayAudio = true;  // settings.yaml: deviceTrayIconsAudioDevice
@@ -1459,8 +1455,7 @@ static void mpvUpdate(void);
 static void iconsUpdate(void);
 static bool plexDarkBar(void);
 static void plexDarkBarToggle(void);
-static void btdApply(bool full);
-static void cmfGameUpdate(void);         // the audio icon: shown while earphones or the BTD 700 are there
+static void cmfGameUpdate(void);
 
 
 
@@ -1502,7 +1497,6 @@ static const char *tipText(UINT id) {
     case ID_PLEXSCAN: return "When files in a library's folder are added, removed or renamed, Plex scans that folder once they're complete.";
     case ID_PLEXDARK: return "The Plex app gets a dark gray title bar instead of its light one. Windows 11 only.";
     case ID_PLEXICON: return "The Plex app's windows and shortcuts get Win-Helper's Plex icon.";
-    case ID_BTDGAMING: return "Gaming mode (low latency) while a Steam game is running, so sound keeps up with the picture. High quality again when it ends.";
     case ID_TRAY_AUDIO: return "A tray icon with the battery and controls of connected Nothing/CMF earphones.";
     case ID_TRAY_PAD: return "A tray icon with the battery of a connected wireless Xbox controller.";
     case ID_CMF_GAMELAG: return "Low lag mode while a Steam game is running, so sound keeps up better with the picture. Off again when it ends.";
@@ -1958,11 +1952,6 @@ static void showTrayMenu(void) {
     addToggle(settings, ID_PLEXICON, gPlexIcon, L"Custom icon");
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
-  {  // always: it can be set before the dongle is plugged in
-    addHeader(settings, L"Sennheiser BTD 700");
-    addToggle(settings, ID_BTDGAMING, gBtdGaming, L"Gaming mode in Steam games");
-    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
-  }
   {
     addHeader(settings, L"Nothing/CMF earphones");
     addToggle(settings, ID_CMF_GAMELAG, gCmfGameLag, L"Low lag mode in Steam games");
@@ -2030,7 +2019,6 @@ static void showTrayMenu(void) {
   if (cmd == ID_STEAM_GPU) { gSteamGpu = !gSteamGpu; settingsSetBool("gHelperEnableGpuWhileSteamOpen", gSteamGpu); steamUpdate(); }
   if (cmd == ID_STEAM_LEARN) { gSteamLearn = !gSteamLearn; settingsSetBool("gHelperRememberModesOfSteamGames", gSteamLearn); }
   if (cmd == ID_STEAM) { gSteamModes = !gSteamModes; settingsSetBool("gHelperChangeModesForSteamGames", gSteamModes); steamUpdate(); }
-  if (cmd == ID_BTDGAMING) { gBtdGaming = !gBtdGaming; settingsSetBool("sennheiserBtd700GamingModeInSteamGames", gBtdGaming); btdApply(false); }
   if (cmd == ID_CMF_GAMELAG) {
     gCmfGameLag = !gCmfGameLag;
     settingsSetBool("nothingEarphonesLowLagInSteamGames", gCmfGameLag);
@@ -3236,7 +3224,6 @@ static void steamGameChanged(DWORD id) {
   if (!id) gSteamGameDir[0] = 0;
   steamEcoCheck();
   gamepadBacklightEvaluate();
-  btdApply(false);
   cmfGameUpdate();
 }
 
@@ -3731,186 +3718,6 @@ static void gamepadUpdate(void) {
   if (!gWnd) return;
   windowWatchUpdate();
   gamepadsChanged();
-}
-
-// ---------------------------------------------------------------- Sennheiser BTD 700
-//
-// The dongle's audio mode (high quality, gaming, broadcast), set over
-// its vendor HID interface (VID 3542, PID 3001, usage page FFA2): 64-byte reports, ID
-// 0x34, host commands marked FE, the dongle's answers FF. Protocol details from the
-// btd700ctl project (github.com/sobalap/btd700ctl, which got them from Sennheiser's Dongle
-// Control app); this is a separate implementation.
-// Set when the dongle appears (plugged in, start, wake) and when a Steam game starts or
-// ends; on a thread of its own, since the dongle takes a moment to answer.
-
-#define BTD_MODE_HIGH_QUALITY 0
-#define BTD_MODE_GAMING 1
-#define BTD_MODE_BROADCAST 2
-#define BTD_CONNECTION_KEEP 0
-#define BTD_CONNECTION_CLASSIC 1
-#define BTD_CONNECTION_LE 2
-static const char *const kBtdModes[3] = { "highQuality", "gaming", "broadcast" };
-
-static bool gBtdGaming = true;                        // settings.yaml: sennheiserBtd700GamingModeInSteamGames
-static HANDLE gBtdWake;
-static volatile LONG gBtdWanted = -1;                 // the mode to set (-1: nothing to do, -2: keep the mode)
-static bool gBtdGameSet;                              // gaming mode was set here for a game
-static volatile LONG gBtdFull;                        // also the connection type (the dongle just appeared)
-static bool gBtdPresent;
-
-// The dongle's control interface, or INVALID_HANDLE_VALUE. outLen: its output report size.
-static HANDLE btdOpen(USHORT *outLen, USHORT *inLen) {
-  GUID hidGuid;
-  HidD_GetHidGuid(&hidGuid);
-  HDEVINFO set = SetupDiGetClassDevsW(&hidGuid, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-  if (set == INVALID_HANDLE_VALUE) return INVALID_HANDLE_VALUE;
-  HANDLE found = INVALID_HANDLE_VALUE;
-  SP_DEVICE_INTERFACE_DATA iface = { .cbSize = sizeof iface };
-  for (DWORD i = 0; found == INVALID_HANDLE_VALUE && SetupDiEnumDeviceInterfaces(set, NULL, &hidGuid, i, &iface); i++) {
-    static BYTE detailBuf[1024];
-    SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)detailBuf;
-    detail->cbSize = sizeof *detail;
-    if (!SetupDiGetDeviceInterfaceDetailW(set, &iface, detail, sizeof detailBuf, NULL, NULL)) continue;
-    HANDLE h = CreateFileW(detail->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                           OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
-    if (h == INVALID_HANDLE_VALUE) continue;
-    HIDD_ATTRIBUTES attr = { .Size = sizeof attr };
-    PHIDP_PREPARSED_DATA pre;
-    HIDP_CAPS caps = { 0 };
-    bool ok = HidD_GetAttributes(h, &attr) && attr.VendorID == 0x3542 && attr.ProductID == 0x3001 &&
-              HidD_GetPreparsedData(h, &pre);
-    if (ok) {
-      ok = HidP_GetCaps(pre, &caps) == HIDP_STATUS_SUCCESS && caps.UsagePage == 0xFFA2 && caps.Usage == 0x01 &&
-           caps.OutputReportByteLength >= 6;
-      HidD_FreePreparsedData(pre);
-    }
-    if (ok) {
-      found = h;
-      *outLen = caps.OutputReportByteLength;
-      *inLen = caps.InputReportByteLength;
-    } else {
-      CloseHandle(h);
-    }
-  }
-  SetupDiDestroyDeviceInfoList(set);
-  return found;
-}
-
-// Sends a command and waits (up to ms) for its answer; resp gets it (64 bytes).
-static bool btdCommandWait(HANDLE h, USHORT outLen, USHORT inLen, BYTE cmd, const BYTE *args, BYTE argLen, BYTE *resp, DWORD ms) {
-  DWORD deadline = GetTickCount() + ms;
-  BYTE out[256] = { 0x34, 0xFE, cmd, argLen };
-  if (outLen > sizeof out || argLen > 60) return false;
-  memcpy(out + 4, args, argLen);
-  OVERLAPPED ov = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
-  DWORD done = 0;
-  bool ok = WriteFile(h, out, outLen, NULL, &ov) || GetLastError() == ERROR_IO_PENDING;
-  ok = ok && GetOverlappedResultEx(h, &ov, &done, ms, FALSE);
-  if (!ok) CancelIoEx(h, &ov);
-  for (int tries = 0; ok && tries < 10; tries++) {  // answers; the dongle may send events in between
-    BYTE in[256] = { 0 };
-    ResetEvent(ov.hEvent);
-    LONG left = (LONG)(deadline - GetTickCount());
-    if (left <= 0) { ok = false; break; }
-    if (!ReadFile(h, in, inLen <= sizeof in ? inLen : sizeof in, NULL, &ov) && GetLastError() != ERROR_IO_PENDING) { ok = false; break; }
-    if (!GetOverlappedResultEx(h, &ov, &done, (DWORD)left, FALSE)) { CancelIoEx(h, &ov); ok = false; break; }
-    if (done >= 4 && in[0] == 0x34 && in[1] == 0xFF && in[2] == cmd) {
-      if (resp) memcpy(resp, in, 64);
-      CloseHandle(ov.hEvent);
-      return true;
-    }
-  }
-  CloseHandle(ov.hEvent);
-  return false;
-}
-
-static bool btdCommand(HANDLE h, USHORT outLen, USHORT inLen, BYTE cmd, const BYTE *args, BYTE argLen, BYTE *resp) {
-  return btdCommandWait(h, outLen, inLen, cmd, args, argLen, resp, 2000);
-}
-
-static DWORD WINAPI btdThread(void *arg) {
-  (void)arg;
-  for (;;) {
-    WaitForSingleObject(gBtdWake, INFINITE);
-    LONG mode = InterlockedExchange(&gBtdWanted, -1);
-    InterlockedExchange(&gBtdFull, 0);
-    if (mode == -1) continue;
-    USHORT outLen = 0, inLen = 0;
-    HANDLE h = btdOpen(&outLen, &inLen);
-    if (h == INVALID_HANDLE_VALUE) { LOG("BTD 700: not found\n"); continue; }
-    BYTE resp[64] = { 0 };
-    int curMode = -1, transport = BTD_CONNECTION_CLASSIC;
-    if (btdCommand(h, outLen, inLen, 0x01 /* get audio mode */, NULL, 0, resp) && resp[3] >= 2) {
-      curMode = resp[4];
-      transport = resp[5];
-    }
-    int wantTransport = transport;  // the connection type stays as the dongle has it
-    if (wantTransport < BTD_CONNECTION_CLASSIC || wantTransport > BTD_CONNECTION_LE) wantTransport = BTD_CONNECTION_CLASSIC;
-    if (mode == -2) mode = curMode >= 0 ? curMode : BTD_MODE_HIGH_QUALITY;  // (not expected)
-    if (curMode == mode && wantTransport == transport) {
-      LOG("BTD 700: already %s\n", kBtdModes[mode]);
-    } else {
-      BYTE args[2] = { (BYTE)mode, (BYTE)wantTransport };
-      bool ok = btdCommand(h, outLen, inLen, 0x02 /* set audio mode */, args, 2, NULL);
-      LOG("BTD 700: %s, %s connection%s\n", kBtdModes[mode], wantTransport == BTD_CONNECTION_LE ? "LE Audio" : "classic",
-          ok ? "" : " (no answer)");
-    }
-    CloseHandle(h);
-  }
-  return 0;
-}
-
-// Gaming during a Steam game (if wanted), back to high quality (the dongle's own default)
-// when the game ends; otherwise the mode is left as it is. full: the dongle just appeared
-// (plugged in, start, wake).
-static void btdApply(bool full) {
-  if (!gWnd || !gBtdWake) return;
-  LONG mode = -2;
-  if (gSteamGame && gBtdGaming) {
-    mode = BTD_MODE_GAMING;
-    gBtdGameSet = true;
-  } else if (gBtdGameSet) {
-    mode = BTD_MODE_HIGH_QUALITY;
-    gBtdGameSet = false;
-  }
-  if (mode == -2) return;  // nothing to set
-  if (full) InterlockedExchange(&gBtdFull, 1);
-  InterlockedExchange(&gBtdWanted, mode);
-  SetEvent(gBtdWake);
-}
-
-static void settingsSetValue(const char *name, const char *value);
-
-// Is the dongle plugged in? (cheap: the device list, not opening it)
-static bool btdPresent(void) {
-  USHORT o, i;
-  HANDLE h = btdOpen(&o, &i);
-  if (h == INVALID_HANDLE_VALUE) return false;
-  CloseHandle(h);
-  return true;
-}
-
-// Devices changed: set everything when the dongle has just appeared.
-static void btdDevicesChanged(void) {
-  bool now = btdPresent();
-  if (now && !gBtdPresent) {
-    LOG("BTD 700: plugged in\n");
-    btdApply(true);
-  }
-  gBtdPresent = now;
-}
-
-// At startup and after loading settings.
-static void btdUpdate(void) {
-  if (!gWnd) return;
-  if (!gBtdWake) {
-    gBtdWake = CreateEventW(NULL, FALSE, FALSE, NULL);
-    HANDLE t = CreateThread(NULL, 0, btdThread, NULL, 0, NULL);
-    if (t) CloseHandle(t);
-  }
-  gBtdPresent = btdPresent();
-  if (gBtdPresent) btdApply(true);
-  audioTrayUpdate();
 }
 
 // ---------------------------------------------------------------- Plex Media Server library scans
@@ -4680,7 +4487,6 @@ static void debugFinish(void) {
 #define FOUND_VIDEO   16384
 #define FOUND_GAMEPAD 32768
 #define FOUND_TRAY_PAD 65536
-#define FOUND_BTD_GAMING 131072
 #define FOUND_DRAG    524288
 #define FOUND_PLEX_SCAN 1048576
 #define FOUND_PLEX_AUDIO 2097152
@@ -4693,7 +4499,7 @@ static void debugFinish(void) {
 #define FOUND_ALT_CLICK 536870912
 #define FOUND_ALL     (FOUND_WIFI | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
                        FOUND_STARTUP | FOUND_UPDATES |  FOUND_TBCOLORS | \
-                       FOUND_STEAM | FOUND_VIDEO | FOUND_GAMEPAD | FOUND_BTD_GAMING | \
+                       FOUND_STEAM | FOUND_VIDEO | FOUND_GAMEPAD | \
                        FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO | FOUND_TRAY_AUDIO | FOUND_TRAY_PAD)
 #define FOUND_OBSOLETE 1024  // a setting that no longer exists: rewrite the file without it
 
@@ -4703,7 +4509,7 @@ typedef struct {
   char tbApps[MAX_TB_APPS][64];
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
-  bool steamModes, videoBacklight, gamepadBacklight, btdGaming, threeFingerDrag, plexScan, plexAudio, legacyTb;
+  bool steamModes, videoBacklight, gamepadBacklight, threeFingerDrag, plexScan, plexAudio, legacyTb;
   bool shortcuts, wifi, winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag, trayAudio, trayPad;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
@@ -4894,9 +4700,7 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
       st->found |= FOUND_OBSOLETE;
     } else if (!strcmp(key, "sennheiserBtd700GamingModeInSteamGames") || !strcmp(key, "sennheiserBtd700GamingModeForSteamGames") ||
                !strcmp(key, "btd700GamingModeForSteamGames")) {
-      if (strcmp(key, "sennheiserBtd700GamingModeInSteamGames")) st->found |= FOUND_OBSOLETE;  // its names up to 1.104
-      if (!yamlBool(value, &st->btdGaming)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
-      st->found |= FOUND_BTD_GAMING;
+      st->found |= FOUND_OBSOLETE;  // up to 1.106: no Sennheiser BTD 700 support any more
     } else if (!strcmp(key, "keyboardBacklightOffForGamepadGames") || !strcmp(key, "turnKeyboardBacklightOffForGamepadGames")) {
       if (key[0] == 't') st->found |= FOUND_OBSOLETE;  // its name up to 1.45: rewritten with the new one
       if (!yamlBool(value, &st->gamepadBacklight)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
@@ -5060,11 +4864,6 @@ static const char kSecBacklight[] =
   "# Keyboard backlight (ASUS laptops, TUF and ROG)\n"
   "# ======================================================================================\n"
   "\n";
-static const char kSecBtd[] =
-  "# ======================================================================================\n"
-  "# Sennheiser BTD 700\n"
-  "# ======================================================================================\n"
-  "\n";
 // Above each on/off setting in settings.yaml: its tooltip text, as comment lines.
 static void helpFromTip(char *out, UINT id) {
   const char *t = tipText(id);
@@ -5113,10 +4912,6 @@ static char kHelpCmfLag[640];
 static char kHelpPlexColor[640];
 static char kHelpPlexAudio[640];
 static char kHelpPlexScan[640];
-static const char kHelpBtdMode[] =
-  "# Without the dongle, this does nothing.\n"
-  "\n";
-static char kHelpBtdGames[640];
 static char kHelpAltClick[640];
 static char kHelpWinCtrl[640];
 static char kHelpTrayAudio[640];
@@ -5156,7 +4951,6 @@ static void helpInit(void) {
   helpFromTip(kHelpPlexColor, ID_PLEXDARK);
   helpFromTip(kHelpPlexAudio, ID_PLEXAUDIO);
   helpFromTip(kHelpPlexScan, ID_PLEXSCAN);
-  helpFromTip(kHelpBtdGames, ID_BTDGAMING);
   helpFromTip(kHelpAltClick, ID_ALTCLICK);
   helpFromTip(kHelpWinCtrl, ID_WINCTRL);
   helpFromTip(kHelpTrayAudio, ID_TRAY_AUDIO);
@@ -5268,8 +5062,6 @@ static void settingsWrite(void) {
   fprintf(f, "\n%s%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n\n%splexDarkBarColor: %s\n\n%splexAppIcon: %s\n",
           kSecPlex, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false", kHelpPlexColor,
           plexDarkBar() ? "true" : "false", kHelpPlexIcon, gPlexIcon ? "true" : "false");
-  fprintf(f, "\n%s%s%ssennheiserBtd700GamingModeInSteamGames: %s\n", kSecBtd, kHelpBtdMode, kHelpBtdGames,
-          gBtdGaming ? "true" : "false");
   fprintf(f, "\n%s%snothingEarphonesLowLagInSteamGames: %s\n", kSecCmf, kHelpCmfLag, gCmfGameLag ? "true" : "false");
   fprintf(f, "\n%s%sdeviceTrayIconsAudioDevice: %s\n\n%sdeviceTrayIconsGamepad: %s\n", kSecTray, kHelpTrayAudio,
           gTrayAudio ? "true" : "false", kHelpTrayPad, gTrayPad ? "true" : "false");
@@ -5407,9 +5199,6 @@ static void settingsApply(Settings *st, bool userEdit) {
   bool tpNow = st->threeFingerDrag && !gThreeFingerDrag;  // turned on: check Windows' touchpad settings
   gThreeFingerDrag = st->threeFingerDrag;
   if (tpNow) tpCheckSoon();
-  bool btdChanged = st->btdGaming != gBtdGaming;
-  gBtdGaming = st->btdGaming;
-  if (btdChanged && gBtdPresent) btdApply(false);
   LOG("settings: runAtStartup %d, admin %d, checkForUpdatesOnStart %d, "
       "%d title bar colors, keyboardWindowsKeysAsCtrl %d\n",
       gRunAtStartup, gRunAsAdmin, gCheckUpdates, gTbAppCount, gWinAsCtrl);
@@ -5424,7 +5213,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->btdGaming = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = st->wifi = true;
+  st->runAtStartup = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = st->wifi = true;
   st->tbAppCount = 1;  // plexDarkBarColor: true
   snprintf(st->tbApps[0], 64, "Plex.exe");
   st->tbColors[0] = PLEX_DARK_BAR;
@@ -5435,9 +5224,9 @@ static void settingsDefaults(Settings *st) {
 static bool settingsDocsCurrent(const char *text) {
   static const char *const helps[] = { kHelpTop, kHelpStartup, kHelpUpdates, kHelpDrag, kHelpPlexColor,
                                        kHelpPlexAudio, kHelpPlexScan,
-                                       kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpVideo, kHelpGamepad, kHelpBtdMode,
-                                       kHelpBtdGames, kHelpWinCtrl, kHelpAltClick, kSecGeneral, kSecDrag,
-                                       kSecRemaps, kSecPlex, kSecSteam, kSecBacklight, kSecBtd,
+                                       kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpVideo, kHelpGamepad,
+                                       kHelpWinCtrl, kHelpAltClick, kSecGeneral, kSecDrag,
+                                       kSecRemaps, kSecPlex, kSecSteam, kSecBacklight,
                                        kSecCmf, kHelpCmfLag, kSecTray, kHelpTrayAudio, kHelpTrayPad, kSecWifi, kHelpWifi };
   static char plain[65536];  // without the \r an editor may have added
   size_t o = 0;
@@ -6934,7 +6723,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_STEAM_ECO) { steamEcoTimer(); return 0; }
       if (wp == TIMER_GHELPER_UP) { gHelperCatchUp(); return 0; }
       if (wp == TIMER_APPBAR) { KillTimer(w, TIMER_APPBAR); videoUpdate(); return 0; }
-      if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); btdDevicesChanged(); return 0; }
+      if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); return 0; }
       if (wp == TIMER_GAME_FRONT) { gamepadBacklightEvaluate(); return 0; }
       if (wp == TIMER_MENU_TIP) { menuTipShow(); return 0; }
       if (wp == TIMER_WIFI) { wifiCheck(); wifiLostCheck(); return 0; }
@@ -6944,12 +6733,6 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_PAD_SOON) {
         padCheck();
         if (--gPadSoon <= 0 || gPadName[0]) KillTimer(w, TIMER_PAD_SOON);
-        return 0;
-      }
-      if (wp == TIMER_BTD_WAKE) {
-        KillTimer(w, TIMER_BTD_WAKE);
-        if ((gBtdPresent = btdPresent())) btdApply(true);
-        audioTrayUpdate();
         return 0;
       }
       if (wp == TIMER_BACKLIGHT) { KillTimer(w, TIMER_BACKLIGHT); if (gBacklightOff) backlightSet(0); return 0; }
@@ -6971,8 +6754,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       // G-Helper sets the backlight again after these: turn it off again after it.
       if ((wp == PBT_APMPOWERSTATUSCHANGE || wp == PBT_APMRESUMEAUTOMATIC) && gBacklightOff)
         SetTimer(w, TIMER_BACKLIGHT, 2000, NULL);
-      if (wp == PBT_APMRESUMEAUTOMATIC) SetTimer(w, TIMER_BTD_WAKE, 3000, NULL);
-      if (wp == PBT_APMRESUMEAUTOMATIC) wifiStart();  // give WiFi time to come back by itself  // the dongle lost power while asleep
+      if (wp == PBT_APMRESUMEAUTOMATIC) wifiStart();  // give WiFi time to come back by itself
       return TRUE;
     case WM_DEVICECHANGE:
       if (wp == DBT_DEVNODES_CHANGED) { SetTimer(w, TIMER_GAMEPADS, 1000, NULL); cmfDevicesChanged(); wifiCheck(); }
@@ -7134,7 +6916,6 @@ static int run(void) {
   steamUpdate();
   videoUpdate();
   gamepadUpdate();
-  btdUpdate();
   plexUpdate();
   mpvUpdate();
   cmfUpdate();
