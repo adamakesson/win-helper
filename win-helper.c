@@ -219,6 +219,8 @@ static void debugFinish(void);
 static void listEdit(bool remaps);
 static void swStart(void);
 static bool gSwOn = true;  // settings.yaml: steamFixOversizedWindow
+// GUID_CONSOLE_DISPLAY_STATE: the screen on (1), off (0) or dimmed (2)
+static const GUID kConsoleDisplayState = { 0x6fe69556, 0x704a, 0x47a0, { 0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47 } };
 static bool isElevated(void);
 static void setInstallDeclined(bool declined);
 static void applyStartup(void);
@@ -4227,6 +4229,7 @@ static HWND gSwWindow;      // Steam's main window, as last seen
 static bool gSwTried;       // fixed (or found fine) since it was last shown or restored
 static bool gSwWasZoomed;
 static bool gSwLogFixed;    // debug mode: log the window a moment after fixing it
+static bool gSwNudged;      // asked to lay out its frame again: look again before the fallback
 
 static bool swIsMain(HWND w) {
   wchar_t exe[64], title[16];
@@ -4269,19 +4272,35 @@ static bool swOversized(HWND w) {
   return r.left < work.left - slack || r.top < work.top - slack || r.right > work.right + slack || r.bottom > work.bottom + slack;
 }
 
+// First a nudge: Windows asks the window to work out its frame again (WM_NCCALCSIZE), with
+// no change to its size, which is already right; Steam keeps a stale answer from while the
+// screen came back. If it's still too big a moment later: un-maximize and maximize.
 static void swCheck(void) {
   KillTimer(gWnd, TIMER_STEAM_WIN);
   HWND w = gSwWindow;
   if (gSwLogFixed) { gSwLogFixed = false; swLog(w, "a second after fixing"); return; }
+  if (gSwNudged) {
+    gSwNudged = false;
+    if (!IsWindow(w) || !swOversized(w)) {
+      LOG("Steam window: fixed by laying out its frame again\n");
+      if (gDebugOn && IsWindow(w)) { gSwLogFixed = true; SetTimer(gWnd, TIMER_STEAM_WIN, 1000, NULL); }
+      return;
+    }
+    LOG("Steam window: still too big: restoring and maximizing it again\n");
+    ShowWindow(w, SW_RESTORE);
+    ShowWindow(w, SW_MAXIMIZE);
+    if (gDebugOn) { gSwLogFixed = true; SetTimer(gWnd, TIMER_STEAM_WIN, 1000, NULL); }
+    return;
+  }
   if (!gSwOn || gSwTried || !IsWindow(w) || !IsWindowVisible(w)) return;
   if (!IsZoomed(w)) return;  // (looked at again if it gets maximized)
   gSwTried = true;
   swLog(w, "checked");
   if (!swOversized(w)) return;
-  LOG("Steam window: bigger than the screen: restoring and maximizing it again\n");
-  ShowWindow(w, SW_RESTORE);  // (it was just opened: it's in front anyway)
-  ShowWindow(w, SW_MAXIMIZE);
-  if (gDebugOn) { gSwLogFixed = true; SetTimer(gWnd, TIMER_STEAM_WIN, 1000, NULL); }
+  LOG("Steam window: bigger than the screen: laying out its frame again\n");
+  SetWindowPos(w, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+  gSwNudged = true;
+  SetTimer(gWnd, TIMER_STEAM_WIN, 400, NULL);
 }
 
 static void swSoon(HWND w) {
@@ -4311,6 +4330,25 @@ static void CALLBACK swEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG c
     gSwLocPid = gSwLocHook ? pid : 0;
   }
   swSoon(w);
+}
+
+static BOOL CALLBACK swFind(HWND w, LPARAM lp) {
+  if (IsWindowVisible(w) && swIsMain(w)) { *(HWND *)lp = w; return FALSE; }
+  return TRUE;
+}
+
+// Woken up, the screen back on (the lid opened), the screen or the taskbar's space changed:
+// look at Steam's window again if it's open, once things have settled.
+static void swScreenChanged(const char *why) {
+  if (!gSwOn || !gWnd || gSwNudged || gSwLogFixed) return;
+  HWND w = NULL;
+  EnumWindows(swFind, (LPARAM)&w);
+  if (!w) return;
+  LOG("Steam window: %s: looking at it in 2 seconds\n", why);
+  gSwWindow = w;
+  gSwTried = false;  // one try for this change
+  gSwWasZoomed = IsZoomed(w);
+  SetTimer(gWnd, TIMER_STEAM_WIN, 2000, NULL);  // (more changes meanwhile: 2 seconds after the last)
 }
 
 static void swStart(void) {  // starting, or turned on or off
@@ -6902,6 +6940,13 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if ((wp == PBT_APMPOWERSTATUSCHANGE || wp == PBT_APMRESUMEAUTOMATIC) && gBacklightOff)
         SetTimer(w, TIMER_BACKLIGHT, 2000, NULL);
       if (wp == PBT_APMRESUMEAUTOMATIC) wifiStart();  // give WiFi time to come back by itself
+      if (wp == PBT_APMRESUMEAUTOMATIC) swScreenChanged("woke up");
+      if (wp == PBT_POWERSETTINGCHANGE && lp) {  // the screen on or off (the lid)
+        POWERBROADCAST_SETTING *ps = (POWERBROADCAST_SETTING *)lp;
+        if (IsEqualGUID(&ps->PowerSetting, &kConsoleDisplayState) && ps->DataLength >= sizeof(DWORD) &&
+            *(DWORD *)ps->Data == 1)
+          swScreenChanged("the screen came on");
+      }
       return TRUE;
     case WM_DEVICECHANGE:
       if (wp == DBT_DEVNODES_CHANGED) { SetTimer(w, TIMER_GAMEPADS, 1000, NULL); cmfDevicesChanged(); wifiCheck(); }
@@ -6941,7 +6986,11 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TP_ANSWER:
       tpAnswer((int)wp);
       return 0;
+    case WM_DISPLAYCHANGE:
+      swScreenChanged("the screen changed");
+      break;
     case WM_SETTINGCHANGE:
+      if (wp == SPI_SETWORKAREA) swScreenChanged("the work area changed");
       if (lp && wcscmp((LPCWSTR)lp, L"ImmersiveColorSet") == 0) { trayRefreshIcon(); audioTrayRefreshIcon(); }
       checkSettings();
       break;
@@ -7075,6 +7124,7 @@ static int run(void) {
   if (gThreeFingerDrag) tpCheckSoon();  // Windows' touchpad settings (see tpCheck)
   wifiStart();
   swStart();  // Steam's oversized window
+  RegisterPowerSettingNotification(gWnd, &kConsoleDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE);  // (the lid: swScreenChanged)
   cleanUpdateDownloads();
   if (gSettingsError[0]) { trayNotify(L"Win-Helper settings", gSettingsError); gSettingsError[0] = 0; }
   applyStartup();

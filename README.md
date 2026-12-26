@@ -225,17 +225,21 @@ The games' modes are in a file of their own, `%APPDATA%\Win-Helper\g-helper-game
 
 ## Steam
 
-When Steam is opened from the tray and its window was maximized, it can come back bigger
-than the screen, a known Steam bug. Un-maximizing and maximizing it again fixes it, and
-Win-Helper does that for you (`steamFixOversizedWindow`, on by default; tray icon →
+Steam's main window can end up bigger than the screen when it's maximized: after the
+computer's lid has been closed and opened again (whether Steam's window was open or in the
+tray), its edges reach into the taskbar. Un-maximizing and maximizing it again fixes it,
+and Win-Helper does that for you (`steamFixOversizedWindow`, on by default; tray icon →
 **Fix oversized maximized window**):
 
-- When Steam's main window is shown, restored from minimized or maximized, Win-Helper looks
-  at it half a second later. If it's maximized and its visible edges go past the screen's
-  work area (the screen without the taskbar; the invisible borders Windows puts around
-  maximized windows don't count, at any display scaling), it's un-maximized and maximized
-  again.
-- Once each time the window opens, so it can never go back and forth.
+- Win-Helper looks at Steam's main window half a second after it's shown, restored from
+  minimized or maximized, and 2 seconds after the computer wakes up, the screen comes back
+  on (the lid opened), or the screen or the taskbar's space changes.
+- If it's maximized and its visible edges go past the screen's work area (the screen
+  without the taskbar; the invisible borders Windows puts around maximized windows don't
+  count, at any display scaling), Win-Helper first asks it to lay out its frame again,
+  which fixes it without any visible change. If it's still too big a moment later, it's
+  un-maximized and maximized again.
+- One try each time, so it can never go back and forth.
 - Only the main window (titled "Steam"): not pop-ups, friends and chat windows, Big Picture
   or games.
 
