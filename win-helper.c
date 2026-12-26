@@ -141,7 +141,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define TIMER_GAMEPADS 10
 #define TIMER_APPBAR 11
 #define TIMER_GHELPER_UP 12
-#define TIMER_STEAM_WIN 21    // log Steam's window again a moment after it was shown
+#define TIMER_STEAM_WIN 21    // look at Steam's window a moment after it was shown or maximized
 #define TIMER_WIFI 20         // every 5 seconds: is the WiFi card there, and connected?
 #define TIMER_TP_CHECK 18     // check Windows' touchpad settings (three-finger drag turned on)
 #define TIMER_TP_VERIFY 19    // read them back after changing them
@@ -180,6 +180,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define ID_TRAY_PAD 135
 #define ID_TP_OPEN 137
 #define ID_WIFI 138
+#define ID_STEAM_WIN 139
 #define ID_CMF_FIRST 150
 #define ID_CMF_ANC 150   // noise cancellation
 #define ID_CMF_LAG 155
@@ -216,6 +217,8 @@ static void debugLog(const char *fmt, ...);
 static void debugStart(void);
 static void debugFinish(void);
 static void listEdit(bool remaps);
+static void swStart(void);
+static bool gSwOn = true;  // settings.yaml: steamFixOversizedWindow
 static bool isElevated(void);
 static void setInstallDeclined(bool declined);
 static void applyStartup(void);
@@ -1484,6 +1487,7 @@ static const char *tipText(UINT id) {
     case ID_ADMIN: return "Win-Helper is running without admin rights, so remaps and three-finger drag don't work in apps that run as administrator. This asks for admin rights once.";
     case ID_AUTOUPDATE: return "Shortly after Win-Helper starts, check GitHub for a newer version and offer to install it.";
     case ID_DRAG: return "On Precision Touchpads: put three fingers down and move to drag, as if holding the left button.";
+    case ID_STEAM_WIN: return "When Steam's main window comes back maximized but bigger than the screen, un-maximize and maximize it again. Once each time it opens.";
     case ID_WIFI: return "When the WiFi card disappears, or WiFi doesn't reconnect after a drop, scan for hardware changes (like Device Manager's button) to get it back.";
     case ID_TP_OPEN: return "Open Windows' touchpad settings (Settings > Bluetooth & devices > Touchpad).";
     case ID_RELEARN: return "Forget the learned pointer speed and learn it again while you move one finger normally.";
@@ -1946,6 +1950,11 @@ static void showTrayMenu(void) {
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
   }
   {
+    addHeader(settings, L"Steam");
+    addToggle(settings, ID_STEAM_WIN, gSwOn, L"Fix oversized maximized window");
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+  }
+  {
     addHeader(settings, L"Plex");
     addToggle(settings, ID_PLEXAUDIO, gPlexAudio, L"Keep audio open while paused");
     addToggle(settings, ID_PLEXSCAN, gPlexScan, L"Scan libraries on file changes");
@@ -2026,6 +2035,7 @@ static void showTrayMenu(void) {
     cmfGameUpdate();
   }
   if (cmd == ID_TRAY_AUDIO) { gTrayAudio = !gTrayAudio; settingsSetBool("deviceTrayIconsAudioDevice", gTrayAudio); audioTrayUpdate(); }
+  if (cmd == ID_STEAM_WIN) { gSwOn = !gSwOn; settingsSetBool("steamFixOversizedWindow", gSwOn); swStart(); }
   if (cmd == ID_WIFI) { gWifiOn = !gWifiOn; settingsSetBool("wifiRescanWhenLost", gWifiOn); wifiStart(); }
   if (cmd == ID_TRAY_PAD) { gTrayPad = !gTrayPad; settingsSetBool("deviceTrayIconsGamepad", gTrayPad); padCheck(); }
   if (cmd == ID_EDIT_REMAPS) listEdit(true);
@@ -4202,88 +4212,115 @@ static void windowWatchUpdate(void) {
 }
 
 // ---------------------------------------------------------------- Steam's maximized window
-// Steam's main window (steamwebhelper.exe), shown again from the tray while maximized, can
-// come back bigger than the screen; restoring and maximizing it fixes it. For now this only
-// logs what the window looks like (debug mode), to base the check on real numbers: when a
-// Steam window is shown or restored from minimized, a moment later, and whenever Steam's
-// windows move or change size (watched only for Steam's process).
+// Steam's main window (steamwebhelper.exe, titled "Steam"), shown again from the tray while
+// maximized, can come back bigger than the screen; un-maximizing and maximizing it fixes it.
+// With steamFixOversizedWindow, Win-Helper does that: when the window is shown, restored
+// from minimized or maximized, it looks again half a second later, and if it's maximized
+// and bigger than its monitor's work area (by more than the border Windows normally lets
+// a maximized window stick out by), it's restored and maximized again. Once per opening
+// (shown or restored), so it can never loop. Pop-ups, friends and chat windows, Big Picture
+// and games have other titles or programs: not touched.
 
 static HWINEVENTHOOK gSwShowHook, gSwMinHook, gSwLocHook;
-static DWORD gSwLocPid;     // the process whose window moves are watched
-static HWND gSwLater;       // a window to log again in a moment
+static DWORD gSwLocPid;     // Steam's process, whose window moves are watched
+static HWND gSwWindow;      // Steam's main window, as last seen
+static bool gSwTried;       // fixed (or found fine) since it was last shown or restored
+static bool gSwWasZoomed;
 
-static bool swIsSteam(HWND w) {
-  wchar_t exe[64];
-  return w && GetAncestor(w, GA_ROOT) == w && windowExe(w, exe) && !_wcsicmp(exe, L"steamwebhelper.exe");
+static bool swIsMain(HWND w) {
+  wchar_t exe[64], title[16];
+  if (!w || GetAncestor(w, GA_ROOT) != w || GetWindow(w, GW_OWNER)) return false;
+  if (GetWindowTextW(w, title, 16) <= 0 || wcscmp(title, L"Steam")) return false;
+  return windowExe(w, exe) && !_wcsicmp(exe, L"steamwebhelper.exe");
 }
 
 static void swLog(HWND w, const char *why) {
   if (!gDebugOn || !IsWindow(w)) return;
-  wchar_t cls[96] = L"", title[96] = L"";
+  wchar_t cls[96] = L"";
   GetClassNameW(w, cls, 96);
-  GetWindowTextW(w, title, 96);
-  LONG style = GetWindowLongW(w, GWL_STYLE), ex = GetWindowLongW(w, GWL_EXSTYLE);
-  RECT r = { 0 }, frame = { 0 }, client = { 0 };
+  RECT r = { 0 }, frame = { 0 };
   GetWindowRect(w, &r);
   DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof frame);
-  GetClientRect(w, &client);
-  WINDOWPLACEMENT wp = { .length = sizeof wp };
-  GetWindowPlacement(w, &wp);
   MONITORINFO mi = { .cbSize = sizeof mi };
   GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi);
-  static char last[640];  // the same as last time: not again (window moves come in bursts)
-  char line[640];
-  snprintf(line, sizeof line,
-           "%p \"%ls\" class %ls owner %p style %08lX ex %08lX visible %d zoomed %d iconic %d show %u dpi %u\n"
-           "  window %ld,%ld-%ld,%ld (%ldx%ld)  frame %ld,%ld-%ld,%ld (%ldx%ld)  client %ldx%ld\n"
-           "  normal %ld,%ld-%ld,%ld  monitor %ld,%ld-%ld,%ld  work %ld,%ld-%ld,%ld\n",
-           (void *)w, title, cls, (void *)GetWindow(w, GW_OWNER), (unsigned long)style, (unsigned long)ex,
-           IsWindowVisible(w), IsZoomed(w), IsIconic(w), wp.showCmd, GetDpiForWindow(w),
-           r.left, r.top, r.right, r.bottom, r.right - r.left, r.bottom - r.top,
-           frame.left, frame.top, frame.right, frame.bottom, frame.right - frame.left, frame.bottom - frame.top,
-           client.right, client.bottom, wp.rcNormalPosition.left, wp.rcNormalPosition.top, wp.rcNormalPosition.right,
-           wp.rcNormalPosition.bottom, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom,
-           mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom);
-  if (!strcmp(line, last)) return;
-  snprintf(last, sizeof last, "%s", line);
-  LOG("Steam window (%s): %s", why, line);
+  LOG("Steam window (%s): class %ls style %08lX ex %08lX zoomed %d dpi %u window %ld,%ld-%ld,%ld frame %ld,%ld-%ld,%ld "
+      "work %ld,%ld-%ld,%ld\n", why, cls, (unsigned long)GetWindowLongW(w, GWL_STYLE),
+      (unsigned long)GetWindowLongW(w, GWL_EXSTYLE), IsZoomed(w), GetDpiForWindow(w), r.left, r.top, r.right, r.bottom,
+      frame.left, frame.top, frame.right, frame.bottom, mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom);
+}
+
+// Maximized and bigger than the work area, beyond the usual border on each side.
+static bool swOversized(HWND w) {
+  if (!IsZoomed(w) || IsIconic(w)) return false;
+  RECT r;
+  if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r))) GetWindowRect(w, &r);
+  MONITORINFO mi = { .cbSize = sizeof mi };
+  if (!GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+  UINT dpi = GetDpiForWindow(w);
+  if (!dpi) dpi = 96;
+  int border = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) + 2;
+  int w0 = mi.rcWork.right - mi.rcWork.left, h0 = mi.rcWork.bottom - mi.rcWork.top;
+  return (r.right - r.left) > w0 + 2 * border || (r.bottom - r.top) > h0 + 2 * border;
+}
+
+static void swCheck(void) {
+  KillTimer(gWnd, TIMER_STEAM_WIN);
+  HWND w = gSwWindow;
+  if (!gSwOn || gSwTried || !IsWindow(w) || !IsWindowVisible(w)) return;
+  if (!IsZoomed(w)) return;  // (looked at again if it gets maximized)
+  gSwTried = true;
+  swLog(w, "checked");
+  if (!swOversized(w)) return;
+  LOG("Steam window: bigger than the screen: restoring and maximizing it again\n");
+  ShowWindow(w, SW_RESTORE);  // (it was just opened: it's in front anyway)
+  ShowWindow(w, SW_MAXIMIZE);
+  swLog(w, "fixed");
+}
+
+static void swSoon(HWND w) {
+  gSwWindow = w;
+  gSwWasZoomed = IsZoomed(w);
+  SetTimer(gWnd, TIMER_STEAM_WIN, 500, NULL);
 }
 
 static void CALLBACK swLocEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG child, DWORD thread, DWORD time) {
   (void)h; (void)ev; (void)thread; (void)time;
-  if (!gDebugOn || obj != OBJID_WINDOW || child != CHILDID_SELF || !w || GetAncestor(w, GA_ROOT) != w || !IsWindowVisible(w)) return;
-  swLog(w, "moved or resized");
+  if (obj != OBJID_WINDOW || child != CHILDID_SELF || w != gSwWindow) return;
+  bool zoomed = IsZoomed(w);
+  if (zoomed && !gSwWasZoomed && !gSwTried) SetTimer(gWnd, TIMER_STEAM_WIN, 500, NULL);  // just maximized
+  gSwWasZoomed = zoomed;
 }
 
 static void CALLBACK swEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG child, DWORD thread, DWORD time) {
-  (void)h; (void)thread; (void)time;
-  if (!gDebugOn || obj != OBJID_WINDOW || child != CHILDID_SELF || !swIsSteam(w)) return;
-  swLog(w, ev == EVENT_OBJECT_SHOW ? "shown" : "restored from minimized");
+  (void)h; (void)ev; (void)thread; (void)time;
+  if (!gSwOn || obj != OBJID_WINDOW || child != CHILDID_SELF || !swIsMain(w)) return;
+  gSwTried = false;  // a new opening: one try
   DWORD pid = 0;
   GetWindowThreadProcessId(w, &pid);
-  if (pid != gSwLocPid) {  // watch this process's window moves (Steam restarts its processes now and then)
+  if (pid != gSwLocPid) {  // its moves, to notice it being maximized (Steam restarts its processes now and then)
     if (gSwLocHook) UnhookWinEvent(gSwLocHook);
     gSwLocHook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, NULL, swLocEvent, pid, 0,
                                  WINEVENT_OUTOFCONTEXT);
     gSwLocPid = gSwLocHook ? pid : 0;
   }
-  gSwLater = w;
-  SetTimer(gWnd, TIMER_STEAM_WIN, 1500, NULL);
+  swSoon(w);
 }
 
-static void swLater(void) {
-  KillTimer(gWnd, TIMER_STEAM_WIN);
-  if (gSwLater) swLog(gSwLater, "1.5 seconds later");
-  gSwLater = NULL;
-}
-
-static void swStart(void) {
-  if (!gSwShowHook)
-    gSwShowHook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, swEvent, 0, 0,
-                                  WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-  if (!gSwMinHook)
-    gSwMinHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZEEND, NULL, swEvent, 0, 0,
-                                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+static void swStart(void) {  // starting, or turned on or off
+  if (gSwOn) {
+    if (!gSwShowHook)
+      gSwShowHook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, swEvent, 0, 0,
+                                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    if (!gSwMinHook)
+      gSwMinHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZEEND, NULL, swEvent, 0, 0,
+                                   WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    return;
+  }
+  if (gSwShowHook) { UnhookWinEvent(gSwShowHook); gSwShowHook = NULL; }
+  if (gSwMinHook) { UnhookWinEvent(gSwMinHook); gSwMinHook = NULL; }
+  if (gSwLocHook) { UnhookWinEvent(gSwLocHook); gSwLocHook = NULL; }
+  gSwLocPid = 0;
+  gSwWindow = NULL;
 }
 
 // After loading settings: watch for windows only if there are apps, and update the
@@ -4568,6 +4605,7 @@ static void debugFinish(void) {
 #define FOUND_UPDATES 16
 #define FOUND_TRAY_AUDIO 32
 #define FOUND_TBCOLORS 64
+#define FOUND_STEAM_WIN 128
 #define FOUND_STEAM   4096
 #define FOUND_GAMEMODES 8192
 #define FOUND_VIDEO   16384
@@ -4583,7 +4621,7 @@ static void debugFinish(void) {
 #define FOUND_CMF_LAG 67108864
 #define FOUND_STEAM_LEARN 268435456
 #define FOUND_ALT_CLICK 536870912
-#define FOUND_ALL     (FOUND_WIFI | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
+#define FOUND_ALL     (FOUND_STEAM_WIN | FOUND_WIFI | FOUND_WIN_CTRL | FOUND_PLEX_ICON | FOUND_STEAM_GPU | FOUND_CMF_LAG | FOUND_STEAM_LEARN | FOUND_ALT_CLICK | \
                        FOUND_STARTUP | FOUND_UPDATES |  FOUND_TBCOLORS | \
                        FOUND_STEAM | FOUND_VIDEO | FOUND_GAMEPAD | \
                        FOUND_DRAG | FOUND_PLEX_SCAN | FOUND_PLEX_AUDIO | FOUND_TRAY_AUDIO | FOUND_TRAY_PAD)
@@ -4596,7 +4634,7 @@ typedef struct {
   COLORREF tbColors[MAX_TB_APPS];
   int tbAppCount;
   bool steamModes, videoBacklight, gamepadBacklight, threeFingerDrag, plexScan, plexAudio, legacyTb;
-  bool shortcuts, wifi, winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag, trayAudio, trayPad;
+  bool shortcuts, wifi, steamWin, winAsCtrl, altClick, plexIcon, steamGpu, steamLearn, cmfGameLag, trayAudio, trayPad;
   char gameNames[MAX_GAME_MODES][128];
   int gameModes[MAX_GAME_MODES];
   int gameModeCount;
@@ -4806,6 +4844,9 @@ static bool parseSettingsYaml(const char *text, Settings *st, char *err, size_t 
     } else if (!strcmp(key, "balancedModeGames")) {  // 1.33: converted to gHelperSteamGameModes
       st->found |= FOUND_GAMEMODES | FOUND_OBSOLETE;
       inBalanced = !*value;
+    } else if (!strcmp(key, "steamFixOversizedWindow")) {
+      if (!yamlBool(value, &st->steamWin)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
+      st->found |= FOUND_STEAM_WIN;
     } else if (!strcmp(key, "wifiRescanWhenLost")) {
       if (!yamlBool(value, &st->wifi)) { snprintf(err, errLen, "%s must be true or false (line %d)", key, lineNo); return false; }
       st->found |= FOUND_WIFI;
@@ -4920,6 +4961,11 @@ static const char kSecRemaps[] =
   "# Keyboard\n"
   "# ======================================================================================\n"
   "\n";
+static const char kSecSteamWin[] =
+  "# ======================================================================================\n"
+  "# Steam\n"
+  "# ======================================================================================\n"
+  "\n";
 static const char kSecPlex[] =
   "# ======================================================================================\n"
   "# Plex\n"
@@ -5003,6 +5049,7 @@ static char kHelpWinCtrl[640];
 static char kHelpTrayAudio[640];
 static char kHelpTrayPad[640];
 static char kHelpWifi[640];
+static char kHelpSteamWin[640];
 static const char kHelpRemaps[] =  // key-remaps.yaml
   "# Win-Helper key remaps: key combinations that send other keys. Changes apply as soon as\n"
   "# you save. One line per remap:\n"
@@ -5042,6 +5089,7 @@ static void helpInit(void) {
   helpFromTip(kHelpTrayAudio, ID_TRAY_AUDIO);
   helpFromTip(kHelpTrayPad, ID_TRAY_PAD);
   helpFromTip(kHelpWifi, ID_WIFI);
+  helpFromTip(kHelpSteamWin, ID_STEAM_WIN);
 }
 
 // Writes a key or value, quoted only if YAML would otherwise misread it.
@@ -5145,6 +5193,7 @@ static void settingsWrite(void) {
   fprintf(f, "%s%sgHelperEnableGpuWhileSteamOpen: %s\n\n%sgHelperChangeModesForSteamGames: %s\n\n%sgHelperRememberModesOfSteamGames: %s\n",
           kSecSteam, kHelpSteamGpu, gSteamGpu ? "true" : "false", kHelpSteam, gSteamModes ? "true" : "false", kHelpSteamLearn,
           gSteamLearn ? "true" : "false");
+  fprintf(f, "\n%s%ssteamFixOversizedWindow: %s\n", kSecSteamWin, kHelpSteamWin, gSwOn ? "true" : "false");
   fprintf(f, "\n%s%splexKeepAudioOpenWhilePaused: %s\n\n%splexScanOnFileChanges: %s\n\n%splexDarkBarColor: %s\n\n%splexAppIcon: %s\n",
           kSecPlex, kHelpPlexAudio, gPlexAudio ? "true" : "false", kHelpPlexScan, gPlexScan ? "true" : "false", kHelpPlexColor,
           plexDarkBar() ? "true" : "false", kHelpPlexIcon, gPlexIcon ? "true" : "false");
@@ -5254,6 +5303,10 @@ static void settingsApply(Settings *st, bool userEdit) {
     gTrayPad = st->trayPad;
     if (gWnd) { audioTrayUpdate(); padCheck(); }
   }
+  if (st->steamWin != gSwOn) {
+    gSwOn = st->steamWin;
+    if (gWnd) swStart();
+  }
   if (st->wifi != gWifiOn) {
     gWifiOn = st->wifi;
     wifiStart();
@@ -5299,7 +5352,7 @@ static void settingsApply(Settings *st, bool userEdit) {
 
 static void settingsDefaults(Settings *st) {
   memset(st, 0, sizeof *st);
-  st->runAtStartup = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = st->wifi = true;
+  st->runAtStartup = st->checkUpdates = st->steamModes = st->videoBacklight = st->gamepadBacklight = st->threeFingerDrag = st->plexScan = st->plexAudio = st->shortcuts = st->winAsCtrl = st->altClick = st->plexIcon = st->steamGpu = st->steamLearn = st->cmfGameLag = st->trayAudio = st->trayPad = st->wifi = st->steamWin = true;
   st->tbAppCount = 1;  // plexDarkBarColor: true
   snprintf(st->tbApps[0], 64, "Plex.exe");
   st->tbColors[0] = PLEX_DARK_BAR;
@@ -5313,7 +5366,7 @@ static bool settingsDocsCurrent(const char *text) {
                                        kHelpPlexIcon, kHelpSteamGpu, kHelpSteam, kHelpSteamLearn, kHelpVideo, kHelpGamepad,
                                        kHelpWinCtrl, kHelpAltClick, kSecGeneral, kSecDrag,
                                        kSecRemaps, kSecPlex, kSecSteam, kSecBacklight,
-                                       kSecCmf, kHelpCmfLag, kSecTray, kHelpTrayAudio, kHelpTrayPad, kSecWifi, kHelpWifi };
+                                       kSecCmf, kHelpCmfLag, kSecTray, kHelpTrayAudio, kHelpTrayPad, kSecWifi, kHelpWifi, kSecSteamWin, kHelpSteamWin };
   static char plain[65536];  // without the \r an editor may have added
   size_t o = 0;
   for (const char *c = text; *c && o < sizeof plain - 1; c++)
@@ -6812,7 +6865,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == TIMER_GAMEPADS) { KillTimer(w, TIMER_GAMEPADS); gamepadsChanged(); return 0; }
       if (wp == TIMER_GAME_FRONT) { gamepadBacklightEvaluate(); return 0; }
       if (wp == TIMER_MENU_TIP) { menuTipShow(); return 0; }
-      if (wp == TIMER_STEAM_WIN) { swLater(); return 0; }
+      if (wp == TIMER_STEAM_WIN) { swCheck(); return 0; }
       if (wp == TIMER_WIFI) { wifiCheck(); wifiLostCheck(); return 0; }
       if (wp == TIMER_TP_CHECK) { tpCheck(); return 0; }
       if (wp == TIMER_TP_VERIFY) { tpVerify(); return 0; }
@@ -7014,7 +7067,7 @@ static int run(void) {
   trayAdd();
   if (gThreeFingerDrag) tpCheckSoon();  // Windows' touchpad settings (see tpCheck)
   wifiStart();
-  swStart();  // Steam's window (logged in debug mode)
+  swStart();  // Steam's oversized window
   cleanUpdateDownloads();
   if (gSettingsError[0]) { trayNotify(L"Win-Helper settings", gSettingsError); gSettingsError[0] = 0; }
   applyStartup();

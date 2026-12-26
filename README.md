@@ -21,6 +21,8 @@ Small Windows background app with a set of tweaks for a Windows computer:
   (see [Keyboard backlight](#keyboard-backlight)).
 - **G-Helper**: on ASUS laptops with G-Helper, opening Steam turns the GPU on (on the power
   brick) and games run in turbo (see [G-Helper](#g-helper)).
+- **Steam**: its main window no longer comes back from the tray bigger than the screen
+  (see [Steam](#steam)).
 - **Plex**: Bluetooth audio that stays in sync after pausing, library scans as soon as
   files are added, and a dark title bar and a custom icon for the Plex app (see
   [Plex](#plex)).
@@ -220,6 +222,21 @@ The games' modes are in a file of their own, `%APPDATA%\Win-Helper\g-helper-game
 - If G-Helper's hotkeys are turned off in G-Helper, a notification says so.
 - Starting a game without opening Steam's window (from a desktop shortcut, say) still
   switches the performance mode, but can't turn the GPU on in time for that launch.
+
+## Steam
+
+When Steam is opened from the tray and its window was maximized, it can come back bigger
+than the screen, a known Steam bug. Un-maximizing and maximizing it again fixes it, and
+Win-Helper does that for you (`steamFixOversizedWindow`, on by default; tray icon →
+**Fix oversized maximized window**):
+
+- When Steam's main window is shown, restored from minimized or maximized, Win-Helper looks
+  at it half a second later. If it's maximized and bigger than the screen's work area (by
+  more than the few pixels a maximized window normally sticks out by, at any display
+  scaling), it's un-maximized and maximized again.
+- Once each time the window opens, so it can never go back and forth.
+- Only the main window (titled "Steam"): not pop-ups, friends and chat windows, Big Picture
+  or games.
 
 ## Plex
 
