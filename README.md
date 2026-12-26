@@ -231,14 +231,15 @@ tray), its edges reach into the taskbar. Un-maximizing and maximizing it again f
 and Win-Helper does that for you (`steamFixOversizedWindow`, on by default; tray icon →
 **Fix oversized maximized window**):
 
-- Win-Helper looks at Steam's main window half a second after it's shown, restored from
-  minimized or maximized, and 2 seconds after the computer wakes up, the screen comes back
-  on (the lid opened), or the screen or the taskbar's space changes.
+- Win-Helper looks at Steam's main window when it's shown, restored from minimized or
+  maximized, and when the computer wakes up, the screen comes back on (the lid opened), or
+  the screen or the taskbar's space changes: 10 times a second, for 3 seconds.
 - If it's maximized and its visible edges go past the screen's work area (the screen
   without the taskbar; the invisible borders Windows puts around maximized windows don't
   count, at any display scaling), it's un-maximized and maximized again, without Windows'
   animation.
-- One try each time, so it can never go back and forth.
+- Twice at most each time (Windows can undo the first fix while it's still putting the
+  screen back), so it can never go back and forth.
 - Only the main window (titled "Steam"): not pop-ups, friends and chat windows, Big Picture
   or games.
 

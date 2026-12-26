@@ -141,7 +141,7 @@ static volatile bool gAltClick = true;    // settings.yaml: keyboardAltLeftClick
 #define TIMER_GAMEPADS 10
 #define TIMER_APPBAR 11
 #define TIMER_GHELPER_UP 12
-#define TIMER_STEAM_WIN 21    // look at Steam's window a moment after it was shown or maximized
+#define TIMER_STEAM_WIN 21    // looking at Steam's window after it was shown or maximized
 #define TIMER_WIFI 20         // every 5 seconds: is the WiFi card there, and connected?
 #define TIMER_TP_CHECK 18     // check Windows' touchpad settings (three-finger drag turned on)
 #define TIMER_TP_VERIFY 19    // read them back after changing them
@@ -4217,16 +4217,22 @@ static void windowWatchUpdate(void) {
 // Steam's main window (steamwebhelper.exe, titled "Steam"), shown again from the tray while
 // maximized, can come back bigger than the screen; un-maximizing and maximizing it fixes it.
 // With steamFixOversizedWindow, Win-Helper does that: when the window is shown, restored
-// from minimized or maximized, it looks again half a second later, and if it's maximized
-// and bigger than its monitor's work area (by more than the border Windows normally lets
-// a maximized window stick out by), it's restored and maximized again. Once per opening
-// (shown or restored), so it can never loop. Pop-ups, friends and chat windows, Big Picture
-// and games have other titles or programs: not touched.
+// from minimized or maximized, or the screen changes (the lid), it's looked at 10 times a
+// second for 3 seconds, and as soon as it's too big it's restored and maximized again.
+// Twice at most each time (Windows can undo the first fix while it's still putting the
+// screen back), so it can never loop. Pop-ups, friends and chat windows, Big Picture and
+// games have other titles or programs: not touched.
 
 static HWINEVENTHOOK gSwShowHook, gSwMinHook, gSwLocHook;
 static DWORD gSwLocPid;     // Steam's process, whose window moves are watched
 static HWND gSwWindow;      // Steam's main window, as last seen
-static bool gSwTried;       // fixed (or found fine) since it was last shown or restored
+#define SW_POLL_MS  100
+#define SW_WATCH_MS 3000    // how long it's looked at
+#define SW_MAX_FIXES 2      // each time
+static ULONGLONG gSwSince, gSwUntil;  // looking at it: from, until (0: not)
+static ULONGLONG gSwFixedAt;
+static int gSwFixes;        // this time
+static bool gSwBigBefore;   // too big at the last look too (not just passing through that size)
 static bool gSwWasZoomed;
 static HWND gSwAnimOff;     // just fixed, with its animation off: back on in a second
 
@@ -4277,46 +4283,67 @@ static bool swOversized(HWND w) {
 // and maximizing fixes it. Steam ignores gentler ways: a new frame (SWP_FRAMECHANGED), and
 // setting its size to the work area. Windows' animation is off meanwhile, for less flicker.
 static void swCheck(void) {
-  KillTimer(gWnd, TIMER_STEAM_WIN);
   HWND w = gSwWindow;
-  if (gSwAnimOff) {  // a second after fixing: the animation back on
+  ULONGLONG now = GetTickCount64();
+  if (gSwAnimOff && now >= gSwFixedAt + 1000) {  // a second after fixing: the animation back on
     BOOL off = FALSE;
     if (IsWindow(gSwAnimOff)) DwmSetWindowAttribute(gSwAnimOff, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof off);
     swLog(gSwAnimOff, "a second after fixing");
     gSwAnimOff = NULL;
   }
-  if (!gSwOn || gSwTried || !IsWindow(w) || !IsWindowVisible(w)) return;
-  if (!IsZoomed(w)) return;  // (looked at again if it gets maximized)
-  gSwTried = true;
-  swLog(w, "checked");
-  if (!swOversized(w)) return;
+  if (gSwUntil && (!gSwOn || !IsWindow(w) || now >= gSwUntil)) {
+    if (IsWindow(w)) swLog(w, "done looking");
+    gSwUntil = 0;
+  }
+  if (!gSwUntil) {
+    if (!gSwAnimOff) KillTimer(gWnd, TIMER_STEAM_WIN);
+    return;
+  }
+  bool big = IsWindowVisible(w) && swOversized(w), before = gSwBigBefore;
+  gSwBigBefore = big;
+  if (!big || !before || gSwFixes >= SW_MAX_FIXES) return;
+  if (gSwFixes && now < gSwFixedAt + 300) return;  // let the last fix settle
+  swLog(w, "too big");
   BOOL off = TRUE;
   HRESULT hr = DwmSetWindowAttribute(w, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof off);
-  LOG("Steam window: bigger than the screen: restoring and maximizing it again (animation off: %08lX)\n", (unsigned long)hr);
+  gSwFixes++;
+  LOG("Steam window: bigger than the screen after %llu ms: restoring and maximizing it again (fix %d, animation off: %08lX)\n",
+      now - gSwSince, gSwFixes, (unsigned long)hr);
   ShowWindow(w, SW_RESTORE);
   ShowWindow(w, SW_MAXIMIZE);
   gSwAnimOff = w;
-  SetTimer(gWnd, TIMER_STEAM_WIN, 1000, NULL);
+  gSwFixedAt = GetTickCount64();
+  gSwBigBefore = false;
 }
 
-static void swSoon(HWND w) {
+// Look at the window from now on, for a while. Already looking at it: longer, but with no
+// more fixes than before.
+static void swWatch(HWND w) {
+  ULONGLONG now = GetTickCount64();
+  if (!gSwUntil || w != gSwWindow) {
+    gSwFixes = 0;
+    gSwBigBefore = false;
+    gSwSince = now;
+  }
   gSwWindow = w;
   gSwWasZoomed = IsZoomed(w);
-  SetTimer(gWnd, TIMER_STEAM_WIN, 500, NULL);
+  gSwUntil = now + SW_WATCH_MS;
+  SetTimer(gWnd, TIMER_STEAM_WIN, SW_POLL_MS, NULL);
+  swCheck();
 }
 
 static void CALLBACK swLocEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG child, DWORD thread, DWORD time) {
   (void)h; (void)ev; (void)thread; (void)time;
   if (obj != OBJID_WINDOW || child != CHILDID_SELF || w != gSwWindow) return;
   bool zoomed = IsZoomed(w);
-  if (zoomed && !gSwWasZoomed && !gSwTried) SetTimer(gWnd, TIMER_STEAM_WIN, 500, NULL);  // just maximized
+  bool start = zoomed && !gSwWasZoomed && !gSwUntil;  // just maximized (not by the fix: that's while looking)
   gSwWasZoomed = zoomed;
+  if (start && gSwOn) swWatch(w);
 }
 
 static void CALLBACK swEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG child, DWORD thread, DWORD time) {
   (void)h; (void)ev; (void)thread; (void)time;
   if (!gSwOn || obj != OBJID_WINDOW || child != CHILDID_SELF || !swIsMain(w)) return;
-  gSwTried = false;  // a new opening: one try
   DWORD pid = 0;
   GetWindowThreadProcessId(w, &pid);
   if (pid != gSwLocPid) {  // its moves, to notice it being maximized (Steam restarts its processes now and then)
@@ -4325,7 +4352,7 @@ static void CALLBACK swEvent(HWINEVENTHOOK h, DWORD ev, HWND w, LONG obj, LONG c
                                  WINEVENT_OUTOFCONTEXT);
     gSwLocPid = gSwLocHook ? pid : 0;
   }
-  swSoon(w);
+  swWatch(w);
 }
 
 static BOOL CALLBACK swFind(HWND w, LPARAM lp) {
@@ -4334,17 +4361,14 @@ static BOOL CALLBACK swFind(HWND w, LPARAM lp) {
 }
 
 // Woken up, the screen back on (the lid opened), the screen or the taskbar's space changed:
-// look at Steam's window again if it's open, once things have settled.
+// look at Steam's window again if it's open.
 static void swScreenChanged(const char *why) {
   if (!gSwOn || !gWnd) return;
   HWND w = NULL;
   EnumWindows(swFind, (LPARAM)&w);
   if (!w) return;
-  LOG("Steam window: %s: looking at it in 2 seconds\n", why);
-  gSwWindow = w;
-  gSwTried = false;  // one try for this change
-  gSwWasZoomed = IsZoomed(w);
-  SetTimer(gWnd, TIMER_STEAM_WIN, 2000, NULL);  // (more changes meanwhile: 2 seconds after the last)
+  LOG("Steam window: %s: looking at it\n", why);
+  swWatch(w);
 }
 
 static void swStart(void) {  // starting, or turned on or off
