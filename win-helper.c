@@ -4228,8 +4228,7 @@ static DWORD gSwLocPid;     // Steam's process, whose window moves are watched
 static HWND gSwWindow;      // Steam's main window, as last seen
 static bool gSwTried;       // fixed (or found fine) since it was last shown or restored
 static bool gSwWasZoomed;
-static bool gSwLogFixed;    // debug mode: log the window a moment after fixing it
-static bool gSwResized;     // given the right size: look again before the fallback
+static HWND gSwAnimOff;     // just fixed, with its animation off: back on in a second
 
 static bool swIsMain(HWND w) {
   wchar_t exe[64], title[16];
@@ -4274,39 +4273,30 @@ static bool swOversized(HWND w) {
 
 // Steam draws its own frame, without Windows' invisible borders: maximized, its window is
 // exactly the work area (0,0-1920,1032). When the screen comes back, Windows gives it the
-// usual maximized size instead, 8 px bigger on each side (-8,-8-1928,1040). So first it's
-// given the right size directly (it stays maximized). If it's still too big a moment later:
-// un-maximize and maximize. (Only asking for a new frame, SWP_FRAMECHANGED, did nothing.)
+// usual maximized size instead, 8 px bigger on each side (-8,-8-1928,1040). Un-maximizing
+// and maximizing fixes it. Steam ignores gentler ways: a new frame (SWP_FRAMECHANGED), and
+// setting its size to the work area. Windows' animation is off meanwhile, for less flicker.
 static void swCheck(void) {
   KillTimer(gWnd, TIMER_STEAM_WIN);
   HWND w = gSwWindow;
-  if (gSwLogFixed) { gSwLogFixed = false; swLog(w, "a second after fixing"); return; }
-  if (gSwResized) {
-    gSwResized = false;
-    if (!IsWindow(w) || !swOversized(w)) {
-      LOG("Steam window: fixed by setting its size\n");
-      if (gDebugOn && IsWindow(w)) { gSwLogFixed = true; SetTimer(gWnd, TIMER_STEAM_WIN, 1000, NULL); }
-      return;
-    }
-    LOG("Steam window: still too big: restoring and maximizing it again\n");
-    ShowWindow(w, SW_RESTORE);
-    ShowWindow(w, SW_MAXIMIZE);
-    if (gDebugOn) { gSwLogFixed = true; SetTimer(gWnd, TIMER_STEAM_WIN, 1000, NULL); }
-    return;
+  if (gSwAnimOff) {  // a second after fixing: the animation back on
+    BOOL off = FALSE;
+    if (IsWindow(gSwAnimOff)) DwmSetWindowAttribute(gSwAnimOff, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof off);
+    swLog(gSwAnimOff, "a second after fixing");
+    gSwAnimOff = NULL;
   }
   if (!gSwOn || gSwTried || !IsWindow(w) || !IsWindowVisible(w)) return;
   if (!IsZoomed(w)) return;  // (looked at again if it gets maximized)
   gSwTried = true;
   swLog(w, "checked");
   if (!swOversized(w)) return;
-  MONITORINFO mi = { .cbSize = sizeof mi };
-  if (!GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi)) return;
-  RECT r = mi.rcWork;
-  BOOL ok = SetWindowPos(w, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                         SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
-  LOG("Steam window: bigger than the screen: setting its size to the work area (%d)\n", ok);
-  gSwResized = true;
-  SetTimer(gWnd, TIMER_STEAM_WIN, 400, NULL);
+  BOOL off = TRUE;
+  HRESULT hr = DwmSetWindowAttribute(w, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof off);
+  LOG("Steam window: bigger than the screen: restoring and maximizing it again (animation off: %08lX)\n", (unsigned long)hr);
+  ShowWindow(w, SW_RESTORE);
+  ShowWindow(w, SW_MAXIMIZE);
+  gSwAnimOff = w;
+  SetTimer(gWnd, TIMER_STEAM_WIN, 1000, NULL);
 }
 
 static void swSoon(HWND w) {
@@ -4346,7 +4336,7 @@ static BOOL CALLBACK swFind(HWND w, LPARAM lp) {
 // Woken up, the screen back on (the lid opened), the screen or the taskbar's space changed:
 // look at Steam's window again if it's open, once things have settled.
 static void swScreenChanged(const char *why) {
-  if (!gSwOn || !gWnd || gSwResized || gSwLogFixed) return;
+  if (!gSwOn || !gWnd) return;
   HWND w = NULL;
   EnumWindows(swFind, (LPARAM)&w);
   if (!w) return;
