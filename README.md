@@ -236,9 +236,9 @@ and Win-Helper does that for you (`steamFixOversizedWindow`, on by default; tray
   on (the lid opened), or the screen or the taskbar's space changes.
 - If it's maximized and its visible edges go past the screen's work area (the screen
   without the taskbar; the invisible borders Windows puts around maximized windows don't
-  count, at any display scaling), Win-Helper first asks it to lay out its frame again,
-  which fixes it without any visible change. If it's still too big a moment later, it's
-  un-maximized and maximized again.
+  count, at any display scaling), Win-Helper first gives it the right size directly, while
+  it stays maximized. If it's still too big a moment later, it's un-maximized and maximized
+  again.
 - One try each time, so it can never go back and forth.
 - Only the main window (titled "Steam"): not pop-ups, friends and chat windows, Big Picture
   or games.
