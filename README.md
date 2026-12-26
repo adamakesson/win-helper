@@ -231,9 +231,10 @@ Win-Helper does that for you (`steamFixOversizedWindow`, on by default; tray ico
 **Fix oversized maximized window**):
 
 - When Steam's main window is shown, restored from minimized or maximized, Win-Helper looks
-  at it half a second later. If it's maximized and bigger than the screen's work area (by
-  more than the few pixels a maximized window normally sticks out by, at any display
-  scaling), it's un-maximized and maximized again.
+  at it half a second later. If it's maximized and its visible edges go past the screen's
+  work area (the screen without the taskbar; the invisible borders Windows puts around
+  maximized windows don't count, at any display scaling), it's un-maximized and maximized
+  again.
 - Once each time the window opens, so it can never go back and forth.
 - Only the main window (titled "Steam"): not pop-ups, friends and chat windows, Big Picture
   or games.

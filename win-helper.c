@@ -4226,6 +4226,7 @@ static DWORD gSwLocPid;     // Steam's process, whose window moves are watched
 static HWND gSwWindow;      // Steam's main window, as last seen
 static bool gSwTried;       // fixed (or found fine) since it was last shown or restored
 static bool gSwWasZoomed;
+static bool gSwLogFixed;    // debug mode: log the window a moment after fixing it
 
 static bool swIsMain(HWND w) {
   wchar_t exe[64], title[16];
@@ -4249,23 +4250,29 @@ static void swLog(HWND w, const char *why) {
       frame.left, frame.top, frame.right, frame.bottom, mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom);
 }
 
-// Maximized and bigger than the work area, beyond the usual border on each side.
+// Maximized, and its visible part goes past the monitor's work area. A maximized window's
+// visible frame (DWM's, in real pixels at any scaling) is exactly the work area; the
+// invisible resize borders Windows adds outside it aren't counted. Seen with Steam
+// (1920x1080, 100%, taskbar 48 px): frame 0,0-1920,1040 over a work area 0,0-1920,1032, so
+// 8 px into the taskbar. Without DWM's frame: the window, less the usual border.
 static bool swOversized(HWND w) {
   if (!IsZoomed(w) || IsIconic(w)) return false;
-  RECT r;
-  if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r))) GetWindowRect(w, &r);
   MONITORINFO mi = { .cbSize = sizeof mi };
   if (!GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi)) return false;
-  UINT dpi = GetDpiForWindow(w);
-  if (!dpi) dpi = 96;
-  int border = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) + 2;
-  int w0 = mi.rcWork.right - mi.rcWork.left, h0 = mi.rcWork.bottom - mi.rcWork.top;
-  return (r.right - r.left) > w0 + 2 * border || (r.bottom - r.top) > h0 + 2 * border;
+  RECT r, work = mi.rcWork;
+  int slack = 1;  // (rounding)
+  if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r))) {
+    GetWindowRect(w, &r);
+    UINT dpi = GetDpiForWindow(w);
+    slack += GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi ? dpi : 96) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi ? dpi : 96);
+  }
+  return r.left < work.left - slack || r.top < work.top - slack || r.right > work.right + slack || r.bottom > work.bottom + slack;
 }
 
 static void swCheck(void) {
   KillTimer(gWnd, TIMER_STEAM_WIN);
   HWND w = gSwWindow;
+  if (gSwLogFixed) { gSwLogFixed = false; swLog(w, "a second after fixing"); return; }
   if (!gSwOn || gSwTried || !IsWindow(w) || !IsWindowVisible(w)) return;
   if (!IsZoomed(w)) return;  // (looked at again if it gets maximized)
   gSwTried = true;
@@ -4274,7 +4281,7 @@ static void swCheck(void) {
   LOG("Steam window: bigger than the screen: restoring and maximizing it again\n");
   ShowWindow(w, SW_RESTORE);  // (it was just opened: it's in front anyway)
   ShowWindow(w, SW_MAXIMIZE);
-  swLog(w, "fixed");
+  if (gDebugOn) { gSwLogFixed = true; SetTimer(gWnd, TIMER_STEAM_WIN, 1000, NULL); }
 }
 
 static void swSoon(HWND w) {
