@@ -429,6 +429,10 @@ workflow ([`release.yml`](.github/workflows/release.yml)) then builds `win-helpe
 the source and publishes it as release `v<version>`, with the commits since the previous
 release as release notes. Installed copies pick it up with **Check for updates**.
 
+To make a running copy check right away, put a file named `check-for-updates` (its contents
+don't matter) in `%APPDATA%\Win-Helper`: Win-Helper deletes it and checks, as if you'd
+chosen **Check for updates**. It still asks before installing.
+
 ## Uninstall
 
 **Settings → Apps → Installed apps → Win-Helper → Uninstall**, like any other app. After a

@@ -232,6 +232,7 @@ static void videoEvaluate(void);
 static void gamepadBacklightEvaluate(void);
 static void videoQuit(void);
 static void updateCheck(bool silent);
+static void updateSignal(bool start);
 static void updateInstallPending(void);
 static char gPendingTag[32];               // a newer version, found and downloaded by the automatic check
 static wchar_t gPendingFile[MAX_PATH];
@@ -6027,6 +6028,24 @@ static bool takeFlag(const wchar_t *name) {
   return true;
 }
 
+// A file named check-for-updates in %APPDATA%\Win-Helper, put there right after a release:
+// the same check as "Check for updates" in the tray menu. The file is only a signal: what's
+// in it isn't read, and installing is still asked. Called when something in the folder
+// changed; start: just started, where an old one only goes (there's a check then anyway).
+static void updateSignal(bool start) {
+  wchar_t path[MAX_PATH];
+  if (!dataFile(path, L"check-for-updates") || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return;
+  if (!start && gUpdateBusy) { SetTimer(gWnd, TIMER_SETTINGS, 1000, NULL); return; }  // a check is running: after it
+  if (!DeleteFileW(path)) {  // still being written? (never check without deleting it: that would repeat)
+    static int tries;
+    if (!start && ++tries < 10) SetTimer(gWnd, TIMER_SETTINGS, 1000, NULL);
+    return;
+  }
+  if (start) return;
+  LOG("update check: asked for by the check-for-updates file\n");
+  updateCheck(false);
+}
+
 // Runs from the downloaded exe ("--update <pid>"), with admin rights.
 static int applyUpdate(DWORD oldPid) {
   HANDLE old = oldPid ? OpenProcess(SYNCHRONIZE, FALSE, oldPid) : NULL;
@@ -6923,7 +6942,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MENUSELECT: menuTipSelect(wp, lp); return 0;
     case WM_TIMER:
       if (wp == TIMER_RELEASE) { endDrag(); return 0; }
-      if (wp == TIMER_SETTINGS) { KillTimer(w, TIMER_SETTINGS); settingsLoad(true); return 0; }
+      if (wp == TIMER_SETTINGS) { KillTimer(w, TIMER_SETTINGS); settingsLoad(true); updateSignal(false); return 0; }
       if (wp == TIMER_STEAM_ECO) { steamEcoTimer(); return 0; }
       if (wp == TIMER_GHELPER_UP) { gHelperCatchUp(); return 0; }
       if (wp == TIMER_APPBAR) { KillTimer(w, TIMER_APPBAR); videoUpdate(); return 0; }
@@ -7148,6 +7167,7 @@ static int run(void) {
   cleanUpdateDownloads();
   if (gSettingsError[0]) { trayNotify(L"Win-Helper settings", gSettingsError); gSettingsError[0] = 0; }
   applyStartup();
+  updateSignal(true);
   if (gCheckUpdates) SetTimer(gWnd, TIMER_UPDATE_CHECK, UPDATE_CHECK_DELAY_MS, NULL);
   if (takeFlag(L"just-updated")) {
     wchar_t msg[96];
